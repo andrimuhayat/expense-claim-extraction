@@ -4,9 +4,12 @@ import hashlib
 
 import openpyxl
 import pytest
+from fastapi.testclient import TestClient
 
 import lists
+import main
 
+client = TestClient(main.app, base_url="http://127.0.0.1")
 TEMPLATE_SHA256 = hashlib.sha256(lists.TEMPLATE_PATH.read_bytes()).hexdigest()
 
 
@@ -147,3 +150,64 @@ def test_a_failed_read_is_not_cached(tmp_path):
         lists.read_template_lists(path)
     _workbook(path, ["Client A"], ["Project X"])
     assert lists.read_template_lists(path).clients == ("Client A",)
+
+
+def test_categories_route_returns_the_29_categories():
+    response = client.get("/api/categories")
+    assert response.status_code == 200
+    body = response.json()
+    assert body == lists.CATEGORIES and len(body) == 29
+    assert (body[0], body[13], body[27], body[28]) == ("Supplies", "Meal", "Stationery", "Office equipment")
+    assert len(body[27]) == 10
+
+
+def test_countries_and_chargeable_routes_return_their_lists_in_order():
+    countries, chargeable = client.get("/api/countries"), client.get("/api/chargeable-options")
+    assert countries.status_code == chargeable.status_code == 200
+    assert countries.json() == lists.COUNTRIES_OF_BOOKING
+    assert chargeable.json() == ["Yes to client", "Yes to other entity", "No"]
+
+
+def test_lists_route_serves_office_currency_and_a_description_per_category():
+    response = client.get("/api/lists")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["office_currency"] == {"ID": "IDR", "MY": "MYR", "SG": "SGD"}
+    assert list(body["descriptions"]) == client.get("/api/categories").json()
+    d = body["descriptions"]
+    assert (d["Taxi"], d["Coffee"], d["Hotel"], d["Software"]) == ("Transport", "Meals", "Hotel", "Software")
+
+
+def test_lists_route_serves_clients_projects_and_validated_by_from_the_template(template_book):
+    c68 = template_book["Expenses"]["C68"].value
+    body = client.get("/api/lists").json()
+    assert str(template_book["Lists"]["D2"].value).strip() in body["clients"]
+    assert str(template_book["Lists"]["E2"].value).strip() in body["projects"]
+    assert len(set(body["clients"])) == len(body["clients"])
+    assert len(set(body["projects"])) == len(body["projects"])
+    assert body["validated_by"] == ("" if c68 is None else str(c68).strip())
+
+
+def test_two_lists_requests_read_the_template_once(load_spy):
+    assert client.get("/api/lists").status_code == client.get("/api/lists").status_code == 200
+    assert load_spy == [{"read_only": True, "closed": True}]
+
+
+def test_unreadable_template_fails_only_the_lists_route(monkeypatch):
+    def broken(*args, **kwargs):
+        raise FileNotFoundError("template missing")
+
+    monkeypatch.setattr(lists, "load_workbook", broken)
+    quiet = TestClient(main.app, base_url="http://127.0.0.1", raise_server_exceptions=False)
+    assert quiet.get("/api/lists").status_code == 500
+    for path in ("/api/categories", "/api/countries", "/api/chargeable-options"):
+        assert quiet.get(path).status_code == 200
+
+
+def test_changing_one_lists_result_leaves_the_next_unchanged():
+    first = main.dropdown_lists()
+    first["clients"].append("Injected")
+    first["office_currency"]["XX"] = "XXX"
+    second = main.dropdown_lists()
+    assert "Injected" not in second["clients"]
+    assert second["office_currency"] == lists.OFFICE_CURRENCY == {"ID": "IDR", "MY": "MYR", "SG": "SGD"}
