@@ -5,7 +5,11 @@ template, so a template change that is not copied here fails `make test`.
 """
 from __future__ import annotations
 
+import functools
+from dataclasses import dataclass
 from pathlib import Path
+
+from openpyxl import load_workbook
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "template" / "expense-claim-template.xlsx"
 
@@ -40,3 +44,39 @@ _GROUPED_DESCRIPTIONS = {
 def description_for(category: str) -> str:
     """The claim description (column C) of a category (column H). The match is exact."""
     return _GROUPED_DESCRIPTIONS.get(category, category)
+
+
+@dataclass(frozen=True)
+class TemplateLists:
+    """The values an office sets in its copy of the template."""
+
+    clients: tuple[str, ...]
+    projects: tuple[str, ...]
+    validated_by: str
+
+
+def _text(value: object) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def _names(values: list[object]) -> tuple[str, ...]:
+    """Stripped, without empty cells and duplicates, in sheet order."""
+    return tuple(dict.fromkeys(name for name in map(_text, values) if name))
+
+
+@functools.cache
+def read_template_lists(path: Path = TEMPLATE_PATH) -> TemplateLists:
+    """Clients (Lists column D), projects (column E) and Validated-by (Expenses!C68).
+
+    The workbook is opened read-only and read once per process. A read that raises is not cached.
+    """
+    wb = load_workbook(path, read_only=True, data_only=True)
+    try:
+        rows = list(wb["Lists"].iter_rows(min_row=2, min_col=4, max_col=5, values_only=True))
+        return TemplateLists(
+            clients=_names([row[0] for row in rows]),
+            projects=_names([row[1] for row in rows]),
+            validated_by=_text(wb["Expenses"]["C68"].value),
+        )
+    finally:
+        wb.close()
