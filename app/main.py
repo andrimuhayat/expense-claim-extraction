@@ -15,6 +15,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 
+import lists
 import vision
 
 APP_DIR = Path(__file__).parent
@@ -40,6 +41,33 @@ def index() -> str:
 def health() -> dict:
     cfg = vision.settings()
     return {"status": "ok", "model": cfg["model"], "gemini_key_set": bool(cfg["api_key"])}
+
+
+@app.get("/api/categories")
+def categories() -> list[str]:
+    return list(lists.CATEGORIES)
+
+
+@app.get("/api/countries")
+def countries() -> list[str]:
+    return list(lists.COUNTRIES_OF_BOOKING)
+
+
+@app.get("/api/chargeable-options")
+def chargeable_options() -> list[str]:
+    return list(lists.CHARGEABLE_OPTIONS)
+
+
+@app.get("/api/lists")
+def template_lists() -> dict:
+    found = lists.template_lists()
+    return {
+        "clients": list(found.clients),
+        "projects": list(found.projects),
+        "validated_by": found.validated_by,
+        "office_currency": dict(lists.OFFICE_CURRENCY),
+        "descriptions": {c: lists.description_for(c) for c in lists.CATEGORIES},
+    }
 
 
 @app.post("/api/extract")
