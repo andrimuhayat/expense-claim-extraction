@@ -357,6 +357,7 @@ async function readEntry(entry) {
   } catch (err) {
     Object.assign(entry, { state: 'failed', detail: NO_DETAIL });
   }
+  claim.statusKind = 'reading';
   pump();
   render();
 }
