@@ -8,115 +8,678 @@
   :root { --ink:#111; --muted:#5f6368; --line:#d8d8d8; --fill:#f2f2f2; --bad:#b3261e; --ok:#1e6b3a; }
   * { box-sizing: border-box; }
   body { margin:0; font:15px/1.45 Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:#fff; }
-  header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-bottom:1px solid var(--line); }
+  header { padding:14px 24px; border-bottom:1px solid var(--line); }
+  .bar { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+  .fields { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px 16px; margin-top:10px; }
+  .fields label { display:flex; flex-direction:column; font-size:13px; color:var(--muted); }
+  .fields input, .fields select { font:inherit; color:var(--ink); }
+  fieldset.fields { border:1px solid var(--line); border-radius:8px; padding:8px 12px 12px; }
+  fieldset.fields legend { font-size:13px; color:var(--muted); padding:0 4px; }
+  [hidden] { display:none !important; }
   h1 { font-size:18px; margin:0; font-weight:600; }
   .pill { font-size:13px; padding:4px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); }
   .pill.ok { color:var(--ok); border-color:var(--ok); }
   .pill.bad { color:var(--bad); border-color:var(--bad); }
   main { max-width:1080px; margin:0 auto; padding:24px; }
+  #claimPanel { margin-bottom:16px; }
+  #claimPanel summary { cursor:pointer; font-weight:600; }
+  #claimSummary { font-weight:400; font-size:13px; color:var(--muted); margin-left:8px; }
   .drop { display:block; border:2px dashed var(--line); border-radius:8px; padding:28px; text-align:center; background:var(--fill); cursor:pointer; }
   .drop.over, .drop:focus-within { border-color:var(--ink); }
   .drop input { position:absolute; opacity:0; width:1px; height:1px; }
   .drop strong { display:block; font-size:16px; }
   .drop span { color:var(--muted); font-size:13px; }
   #status { min-height:22px; margin:12px 0; color:var(--muted); }
+  #status.error { color:var(--bad); }
   table { width:100%; border-collapse:collapse; }
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
   th { background:var(--fill); font-size:13px; font-weight:600; }
   td.num { text-align:right; font-variant-numeric:tabular-nums; }
   td img { width:48px; height:48px; object-fit:cover; border:1px solid var(--line); border-radius:4px; display:block; }
-  tr.failed td { color:var(--bad); }
   .empty { color:var(--muted); text-align:center; padding:28px 10px; }
+  .empty h2 { color:var(--ink); font-size:16px; margin:0 0 4px; }
+  .drop .btn { display:inline-block; margin-top:10px; padding:4px 12px; border:1px solid var(--ink); border-radius:4px; color:var(--ink); background:#fff; }
+  #queue { margin:12px 0; padding-left:24px; font-size:13px; }
+  #queue .state { color:var(--muted); }
+  #queue li.failed .state { color:var(--bad); }
+  #sheet h2 { font-size:16px; margin:16px 0 4px; }
+  #sheetMeta { color:var(--muted); font-size:13px; margin:0 0 8px; }
+  td input, td select { font:inherit; max-width:100%; }
+  td input.currency { width:4em; text-transform:uppercase; }
+  td input.amount { width:7em; text-align:right; }
+  button.photo { padding:0; border:0; background:none; cursor:pointer; }
+  tr.detail td { background:var(--fill); }
+  tr.detail img, tr.detail object { width:auto; height:auto; max-width:320px; max-height:320px; display:block; }
+  tr.group th { font-weight:600; }
+  tr.group .hint { font-weight:400; color:var(--muted); margin-left:8px; }
+  #acceptAllBtn { margin:0 0 8px; }
+  .detail-fields { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:flex-end; margin-top:8px; }
+  .detail-fields label { display:flex; flex-direction:column; font-size:13px; color:var(--muted); }
 </style>
 </head>
 <body>
 <header>
-  <h1>Expense Claim</h1>
-  <span class="pill" id="health">Checking Gemini…</span>
+  <div class="bar">
+    <h1>Expense Claim</h1>
+    <span class="pill" id="health">Checking Gemini…</span>
+  </div>
+  <div class="fields">
+    <label>Employee <input id="employee_name" type="text" placeholder="Your full name" autocomplete="name"></label>
+    <label>Office <select id="office"><option>SG</option><option>MY</option><option selected>ID</option></select></label>
+    <label>Reimburse in <select id="payout_currency"></select></label>
+    <button type="button" id="downloadBtn" disabled><span id="downloadLabel">Download claim</span></button>
+  </div>
+  <fieldset class="fields">
+    <legend>Same on every receipt</legend>
+    <label>Client <input id="client" type="text" list="clientList" placeholder="Client name" autocomplete="off"></label>
+    <datalist id="clientList"></datalist>
+    <label>Project <input id="project" type="text" list="projectList" placeholder="Project name" autocomplete="off"></label>
+    <datalist id="projectList"></datalist>
+    <label>Project code <input id="project_code" type="text" placeholder="Project code" autocomplete="off" spellcheck="false"></label>
+    <label>Chargeable? <select id="chargeable"><option value="">Not set</option></select></label>
+    <label id="otherWrap" hidden>Which entity <input id="chargeable_other_entity" type="text" placeholder="Entity name" autocomplete="off"></label>
+  </fieldset>
 </header>
 <main>
+  <details id="claimPanel">
+    <summary>Sign-off <span id="claimSummary">Business Director and Director not set</span></summary>
+    <div class="fields">
+      <label>Validated by <input id="validated_by" type="text" autocomplete="off"></label>
+      <label>Business Director or Leader <input id="business_director" type="text" autocomplete="off"></label>
+      <label>Director <input id="director" type="text" autocomplete="off"></label>
+    </div>
+  </details>
   <label class="drop" id="drop">
-    <input type="file" id="files" accept="image/*" multiple>
-    <strong>Drop receipt photos here, or choose files</strong>
-    <span>One photo per receipt</span>
+    <input type="file" id="fileInput" accept="image/*,.pdf" multiple>
+    <strong>Add receipts</strong>
+    <span>Drop the month's photos or PDFs here, or choose them all at once. Each one is read in about 8 seconds and joins the table below.</span>
+    <span class="btn">Choose files</span>
   </label>
+  <ol id="queue" hidden></ol>
   <p id="status" role="status" aria-live="polite"></p>
-  <table aria-label="Receipts">
-    <thead>
-      <tr><th>No.</th><th>Receipt</th><th>Vendor</th><th>Date</th><th>Currency</th><th>Amount</th><th>Remarks</th></tr>
-    </thead>
-    <tbody id="rows">
-      <tr id="emptyRow"><td class="empty" colspan="7">Nothing on the claim yet.</td></tr>
-    </tbody>
-  </table>
+  <div id="empty" class="empty">
+    <h2>Nothing on the claim yet</h2>
+    <p>Add every receipt for the claim at once. Each one lands in a table with its date, country, category and amount. Rows that need you sit at the top; the rest take one click to accept.</p>
+  </div>
+  <section id="sheet" hidden>
+    <h2 tabindex="-1">Receipts</h2>
+    <p id="sheetMeta"></p>
+    <button type="button" id="acceptAllBtn" hidden></button>
+    <table>
+      <thead>
+        <tr><th scope="col">No.</th><th scope="col">Photo</th><th scope="col">Date</th><th scope="col">Country</th><th scope="col">Category</th><th scope="col">Currency</th><th scope="col" class="num">Amount</th><th scope="col" class="num">In SGD</th><th scope="col">Checked</th></tr>
+      </thead>
+      <tbody id="needsRows" class="needs"></tbody>
+      <tbody id="cleanRows" class="clean"></tbody>
+    </table>
+  </section>
 </main>
 <script>
-const rows = document.getElementById('rows');
-const statusLine = document.getElementById('status');
-const drop = document.getElementById('drop');
-const picker = document.getElementById('files');
-let count = 0;
+const OFFICE_CURRENCY = { ID: 'IDR', MY: 'MYR', SG: 'SGD' };
+const PAYOUT_CURRENCIES = ['SGD', 'IDR', 'MYR', 'USD', 'EUR', 'GBP', 'AUD', 'JPY', 'CNY', 'HKD', 'KRW', 'PHP', 'THB', 'VND', 'AED'];
+const $ = (id) => document.getElementById(id);
+const claim = { lists: null };
 
-function cell(text, className) {
+function officeCurrency(office, map) {
+  return map[office] || OFFICE_CURRENCY[office];
+}
+
+function fillSelect(select, values, first) {
+  select.replaceChildren(...(first ? [new Option(first, '')] : []), ...values.map((v) => new Option(v, v)));
+}
+
+fillSelect($('payout_currency'), PAYOUT_CURRENCIES);
+function syncPayout() {
+  $('payout_currency').value = officeCurrency($('office').value, (claim.lists && claim.lists.office_currency) || {});
+}
+syncPayout();
+$('office').addEventListener('change', syncPayout);
+
+function setStatus(text, options = {}) {
+  const line = $('status');
+  line.textContent = text;
+  line.className = options.error ? 'error' : '';
+  if (options.progress) line.append(' ', document.createElement('progress'));
+  if (options.undo) line.append(' ', button('Undo', options.undo));
+}
+
+function syncOtherEntity() {
+  $('otherWrap').hidden = !claim.chargeable || $('chargeable').value !== claim.chargeable[1];
+}
+$('chargeable').addEventListener('change', syncOtherEntity);
+
+function signOffText(businessDirector, director) {
+  const bd = businessDirector.trim(), d = director.trim();
+  if (!bd && !d) return 'Business Director and Director not set';
+  if (!bd) return 'Business Director not set';
+  if (!d) return 'Director not set';
+  return 'approvers set';
+}
+function syncSignOff() {
+  $('claimSummary').textContent = signOffText($('business_director').value, $('director').value);
+}
+$('business_director').addEventListener('input', syncSignOff);
+$('director').addEventListener('input', syncSignOff);
+
+async function loadLists() {
+  const get = (url) => fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(url))));
+  try {
+    [claim.categories, claim.chargeable, claim.countries, claim.lists] = await Promise.all(
+      ['/api/categories', '/api/chargeable-options', '/api/countries', '/api/lists'].map(get));
+  } catch (err) {
+    setStatus("Couldn't load the template lists. Is the app server still running?", { error: true });
+    return;
+  }
+  fillSelect($('chargeable'), claim.chargeable, 'Not set');
+  $('clientList').replaceChildren(...claim.lists.clients.map((v) => new Option(v)));
+  $('projectList').replaceChildren(...claim.lists.projects.map((v) => new Option(v)));
+  syncPayout();
+  if (!$('validated_by').value) $('validated_by').value = claim.lists.validated_by || '';
+  claim.listsReady = true;
+  resolveLists();
+}
+let resolveLists;
+const listsLoaded = new Promise((resolve) => { resolveLists = resolve; });
+loadLists();
+
+const READERS = 2;
+const MAX_ROWS = 54;
+const WHOLE_CURRENCIES = ['IDR', 'JPY', 'KRW', 'VND'];
+const NO_DETAIL = 'The server could not read this receipt.';
+Object.assign(claim, { rows: [], queue: [], notice: null, statusKind: 'other' });
+let nextRowId = 1;
+
+function plural(n, word) {
+  return n + ' ' + word + (n === 1 ? '' : 's');
+}
+
+function fitCapacity(rowCount, queueCount, incoming) {
+  const take = Math.min(incoming, Math.max(0, MAX_ROWS - rowCount - queueCount));
+  return { take, leftOut: incoming - take };
+}
+
+function capacityText(leftOut) {
+  return 'The claim template holds ' + MAX_ROWS + ' receipts; ' + plural(leftOut, 'file') + ' left out.';
+}
+
+function normalizeCurrency(text) {
+  const code = String(text || '').trim().toUpperCase();
+  return code === 'RM' ? 'MYR' : code;
+}
+
+function formatAmount(amount, currency) {
+  return WHOLE_CURRENCIES.includes(currency) ? String(Math.round(amount)) : amount.toFixed(2);
+}
+
+function parseAmount(text) {
+  let t = String(text || '').replace(/\s/g, '');
+  if (!t) return null;
+  if (t.includes(',') && t.includes('.')) {
+    t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  } else if (/^\d+,\d{1,2}$/.test(t)) {
+    t = t.replace(',', '.');
+  } else {
+    t = t.replace(/,/g, '');
+  }
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const monthName = (ym) => MONTHS[Number(ym.slice(5, 7)) - 1];
+const andList = (items) => (items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1]);
+
+// Same rule as convert.claim_month: the most common month, a tie goes to the later one.
+function claimMonth(dates) {
+  const counts = {};
+  dates.forEach((d) => { if (d && MONTH_RE.test(d.slice(0, 7))) counts[d.slice(0, 7)] = (counts[d.slice(0, 7)] || 0) + 1; });
+  return Object.keys(counts).sort().reduce((best, m) => (!best || counts[m] >= counts[best] ? m : best), '');
+}
+
+function sheetMetaText(rows, month) {
+  const months = [...new Set(rows.map((r) => (r.date || '').slice(0, 7)).filter((m) => MONTH_RE.test(m)))].sort();
+  let text = plural(rows.length, 'receipt');
+  if (months.length) {
+    const years = new Set(months.map((m) => m.slice(0, 4)));
+    text += ' dated ' + (years.size === 1
+      ? andList(months.map(monthName)) + ' ' + months[0].slice(0, 4)
+      : andList(months.map((m) => monthName(m) + ' ' + m.slice(0, 4))));
+  }
+  text += '.';
+  if (month) {
+    text += ' Claim month ' + monthName(month) + ' ' + month.slice(0, 4)
+      + ", from most of the receipts: the form's Month and the Bank Indonesia rates for every amount.";
+  }
+  return text;
+}
+
+const SGD_FORMAT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+claim.rates = new Map();
+
+function ensureRate(currency, month) {
+  const key = currency + ':' + month;
+  if (currency === 'IDR' || claim.rates.has(key)) return;
+  claim.rates.set(key, { status: 'pending' });
+  const query = new URLSearchParams({ currency, year: month.slice(0, 4), month: String(Number(month.slice(5, 7))) });
+  fetch('/api/rates?' + query)
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+    .then((data) => claim.rates.set(key, { status: 'ok', rate: Number(data.sell_rate_idr) }))
+    .catch(() => claim.rates.set(key, { status: 'error' }))
+    .then(render);
+}
+
+function sgdCell(row, month, rates) {
+  if (!month || !/^[A-Z]{3}$/.test(row.currency) || row.amount == null) return { state: 'incomplete', text: '–' };
+  if (row.currency === 'SGD') return { state: 'ok', text: SGD_FORMAT.format(row.amount), value: row.amount };
+  const rate = (c) => (c === 'IDR' ? { status: 'ok', rate: 1 } : rates.get(c + ':' + month) || { status: 'pending' });
+  const from = rate(row.currency), to = rate('SGD');
+  if (from.status === 'error' || to.status === 'error') return { state: 'error', text: 'no rate' };
+  if (from.status !== 'ok' || to.status !== 'ok') return { state: 'pending', text: 'rate…' };
+  const value = row.amount * from.rate / to.rate;
+  return { state: 'ok', text: SGD_FORMAT.format(value), value };
+}
+
+function rowFromExtract(body, file) {
+  const amount = body.amount == null ? NaN : Number(body.amount);
+  return {
+    id: nextRowId++,
+    date: body.date || '',
+    description: body.description || body.vendor || '',
+    country: body.country_of_booking || '',
+    currency: normalizeCurrency(body.currency),
+    amount: Number.isFinite(amount) ? amount : null,
+    category: body.category || '',
+    remarks: body.remarks || '',
+    vendor: body.vendor || '',
+    fileName: file.name,
+    picture: body.rendered_from_pdf ? body.image_url : URL.createObjectURL(file),
+    isPdfDoc: /\.pdf$/i.test(file.name) && !body.rendered_from_pdf,
+    sha256: '',
+    checked: false,
+    touched: false,
+  };
+}
+
+async function sha256Hex(file) {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function readingStatusText({ active, failed, firstDetail, total, needsLook, ready }) {
+  if (active) {
+    return { text: 'Reading ' + plural(active, 'receipt') + '… about 8 seconds each, ' + READERS
+      + ' at a time. Each one joins the table once read.', progress: true };
+  }
+  if (failed) return { text: plural(failed, 'receipt') + " couldn't be read: " + firstDetail, error: true };
+  let text = 'All ' + plural(total, 'receipt') + ' read.';
+  if (needsLook) text += ' ' + needsLook + (needsLook === 1 ? ' needs' : ' need') + ' a look at the top of the table.';
+  if (ready) text += ' Check ' + (needsLook ? 'the rest' : 'them') + ' against their photos, then accept ' + ready + ' unflagged.';
+  return { text };
+}
+
+function addFiles(fileList) {
+  const files = Array.from(fileList);
+  const { take, leftOut } = fitCapacity(claim.rows.length, claim.queue.length, files.length);
+  files.slice(0, take).forEach((file) => claim.queue.push({ file, state: 'waiting', detail: '', sha256: '' }));
+  claim.notice = leftOut ? capacityText(leftOut) : null;
+  if (take) claim.statusKind = 'reading';
+  else if (leftOut) { claim.statusKind = 'other'; setStatus(claim.notice, { error: true }); }
+  pump();
+  render();
+}
+
+function pump() {
+  let entry;
+  while (claim.queue.filter((e) => e.state === 'reading').length < READERS
+         && (entry = claim.queue.find((e) => e.state === 'waiting'))) {
+    entry.state = 'reading';
+    readEntry(entry);
+  }
+}
+
+async function readEntry(entry) {
+  try {
+    if (!entry.sha256) entry.sha256 = await sha256Hex(entry.file);
+    const body = new FormData();
+    body.append('file', entry.file);
+    const response = await fetch('/api/extract', { method: 'POST', body });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      Object.assign(entry, { state: 'failed', detail: data.detail || NO_DETAIL });
+    } else {
+      await listsLoaded;
+      const row = rowFromExtract(data, entry.file);
+      row.sha256 = entry.sha256;
+      claim.rows.push(row);
+      claim.queue.splice(claim.queue.indexOf(entry), 1);
+    }
+  } catch (err) {
+    Object.assign(entry, { state: 'failed', detail: NO_DETAIL });
+  }
+  pump();
+  render();
+}
+
+// Moves only the nodes that are out of place, so a focused control keeps its focus.
+function syncChildren(parent, nodes) {
+  nodes.forEach((node, i) => {
+    if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] || null);
+  });
+  while (parent.children.length > nodes.length) parent.lastElementChild.remove();
+}
+
+function button(text, onClick, label) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = text;
+  if (label) b.setAttribute('aria-label', label);
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+const QUEUE_LABELS = { waiting: 'waiting', reading: 'reading…', failed: "couldn't read" };
+function queueItem(entry) {
+  if (!entry.li) {
+    entry.li = document.createElement('li');
+    entry.stateEl = document.createElement('span');
+    entry.stateEl.className = 'state';
+    entry.controls = document.createElement('span');
+    entry.controls.append(
+      button('Retry', () => { entry.state = 'waiting'; claim.statusKind = 'reading'; pump(); render(); }, 'Retry ' + entry.file.name),
+      button('Remove', () => { claim.queue.splice(claim.queue.indexOf(entry), 1); render(); }, 'Remove ' + entry.file.name));
+    entry.li.append(entry.file.name + ' ', entry.stateEl, ' ', entry.controls);
+  }
+  entry.stateEl.textContent = QUEUE_LABELS[entry.state];
+  entry.li.className = entry.state;
+  entry.controls.hidden = entry.state !== 'failed';
+  if (entry.state === 'failed') entry.li.title = entry.detail; else entry.li.removeAttribute('title');
+  return entry.li;
+}
+
+function nextDescription(current, oldCategory, newCategory, descriptions) {
+  return !current || current === descriptions[oldCategory] ? descriptions[newCategory] || '' : current;
+}
+
+function receiptName(row) {
+  return row.vendor || row.description || row.fileName;
+}
+
+function toggleDetail(rowId) {
+  const row = claim.rows.find((r) => r.id === rowId);
+  row.open = !row.open;
+  render();
+}
+
+function labelled(text, field) {
+  const label = document.createElement('label');
+  label.append(text, ' ', field);
+  return label;
+}
+
+function buildDetail(row, el) {
+  el.detail = document.createElement('tr');
+  el.detail.className = 'detail';
   const td = document.createElement('td');
-  td.textContent = text == null || text === '' ? '—' : String(text);
-  if (className) td.className = className;
+  td.colSpan = 9;
+  const name = receiptName(row);
+  let preview;
+  if (row.isPdfDoc) {
+    preview = document.createElement('object');
+    preview.type = 'application/pdf';
+    preview.data = row.picture;
+    preview.setAttribute('aria-label', 'Receipt ' + name);
+  } else {
+    preview = document.createElement('img');
+    preview.src = row.picture;
+    preview.alt = 'Receipt photo: ' + name;
+  }
+  const full = document.createElement('a');
+  full.href = row.picture;
+  full.target = '_blank';
+  full.rel = 'noopener';
+  full.textContent = 'Open full size';
+  el.desc = document.createElement('input');
+  el.desc.type = 'text';
+  el.desc.value = row.description;
+  el.desc.addEventListener('input', () => { row.description = el.desc.value; row.touched = true; render(); });
+  const remarks = document.createElement('textarea');
+  remarks.rows = 3;
+  remarks.value = row.remarks;
+  remarks.addEventListener('input', () => { row.remarks = remarks.value; row.touched = true; render(); });
+  const file = document.createElement('p');
+  file.textContent = 'File: ' + row.fileName;
+  const close = button('Close', () => { row.open = false; render(); el.photo.focus(); });
+  const fields = document.createElement('div');
+  fields.className = 'detail-fields';
+  fields.append(labelled('Claim description', el.desc), labelled('Remarks', remarks), file, close);
+  td.append(preview, full, fields);
+  el.detail.append(td);
+}
+
+// RCP-4 part A fills in the flag rules.
+function rowFlags(row) {
+  return [];
+}
+
+function isDone(row, cell) {
+  return row.checked && cell.state === 'ok' && rowFlags(row).length === 0;
+}
+
+function acceptable(rows, cells) {
+  return rows.filter((row, i) => !row.checked && rowFlags(row).length === 0 && cells[i].state === 'ok');
+}
+
+function downloadState({ rows, active, failed, open }) {
+  if (!rows) return { disabled: true, label: 'Download claim' };
+  if (active) return { disabled: true, label: 'Reading receipts…' };
+  if (failed) return { disabled: true, label: failed + ' unread: retry or remove' };
+  if (open) return { disabled: true, label: open + ' to check' };
+  return { disabled: false, label: 'Download · ' + plural(rows, 'receipt') };
+}
+
+function acceptedText(n, stillToLook) {
+  return 'Accepted ' + plural(n, 'receipt') + '.' + (stillToLook
+    ? ' ' + stillToLook + (stillToLook === 1 ? ' still needs' : ' still need') + ' a look at the top of the table.'
+    : ' Every receipt is checked; download when ready.');
+}
+
+function acceptAll() {
+  const rows = acceptable(claim.rows, claim.cells);
+  rows.forEach((row) => { row.checked = true; });
+  claim.statusKind = 'other';
+  render();
+  setStatus(acceptedText(rows.length, claim.rows.filter((row, i) => !isDone(row, claim.cells[i])).length));
+  (claim.rows.some((row) => !row.checked) ? $('sheet').querySelector('h2') : $('downloadBtn')).focus();
+}
+$('acceptAllBtn').addEventListener('click', acceptAll);
+
+function removedText(no, name, hadLater) {
+  return 'Removed No. ' + no + ', ' + name + '.' + (hadLater ? ' Later receipts moved up.' : '');
+}
+
+function restoredText(no, name) {
+  return 'Restored No. ' + no + ', ' + name + '.';
+}
+
+function removeRow(index) {
+  const [row] = claim.rows.splice(index, 1);
+  row.open = false;
+  claim.lastRemoved = { row, index };
+  claim.statusKind = 'other';
+  render();
+  setStatus(removedText(index + 1, receiptName(row), index < claim.rows.length), { undo: undoRemove });
+  const next = claim.rows[index] || claim.rows[index - 1];
+  (next ? next.el.remove : $('fileInput')).focus();
+}
+
+function undoRemove() {
+  if (!claim.lastRemoved) return;
+  const { row, index } = claim.lastRemoved;
+  claim.lastRemoved = null;
+  const at = Math.min(index, claim.rows.length);
+  claim.rows.splice(at, 0, row);
+  claim.statusKind = 'other';
+  render();
+  setStatus(restoredText(at + 1, receiptName(row)));
+  row.el.remove.focus();
+}
+
+function groupHeader(title) {
+  const tr = document.createElement('tr');
+  tr.className = 'group';
+  const th = document.createElement('th');
+  th.colSpan = 9;
+  th.scope = 'colgroup';
+  const titleEl = document.createElement('span');
+  const hint = document.createElement('span');
+  hint.className = 'hint';
+  th.append(titleEl, ' ', hint);
+  tr.append(th);
+  return { tr, title: titleEl, hint, set(n, hintText) { titleEl.textContent = title + ' · ' + n; hint.textContent = hintText; } };
+}
+const groups = { needs: groupHeader('Needs a look'), clean: groupHeader('No issues found') };
+
+function cellWith(...children) {
+  const td = document.createElement('td');
+  td.append(...children);
   return td;
 }
 
-function addRow(receipt) {
-  const empty = document.getElementById('emptyRow');
-  if (empty) empty.remove();
-  count += 1;
-  const tr = document.createElement('tr');
-  tr.append(cell(count));
-  const pic = document.createElement('td');
-  if (receipt.image_url) {
+function control(tag, className, row, onInput) {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.addEventListener('input', () => { onInput(el); row.touched = true; render(); });
+  return el;
+}
+
+function buildRow(row) {
+  const el = { tr: document.createElement('tr'), no: document.createElement('td') };
+  el.tr.className = 'receipt';
+  el.no.className = 'no';
+  el.photo = document.createElement('button');
+  el.photo.type = 'button';
+  el.photo.className = 'photo';
+  el.photo.setAttribute('aria-expanded', 'false');
+  el.photo.addEventListener('click', () => toggleDetail(row.id));
+  if (row.isPdfDoc) {
+    el.photo.textContent = 'PDF';
+  } else {
     const img = document.createElement('img');
-    img.src = receipt.image_url;
-    img.alt = 'Receipt ' + count;
-    pic.append(img);
-  } else {
-    pic.textContent = '—';
+    img.src = row.picture;
+    img.alt = '';
+    el.photo.append(img);
   }
-  tr.append(pic);
-  if (receipt.error) {
-    tr.className = 'failed';
-    const td = cell(receipt.name + ': ' + receipt.error);
-    td.colSpan = 5;
-    tr.append(td);
-  } else {
-    const amount = receipt.amount == null ? null
-      : Number(receipt.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    tr.append(cell(receipt.vendor), cell(receipt.date), cell(receipt.currency), cell(amount, 'num'), cell(receipt.remarks));
-  }
-  rows.append(tr);
+  el.date = control('input', 'date', row, (i) => { row.date = i.value; });
+  el.date.type = 'date';
+  el.date.value = row.date;
+  el.country = control('select', 'country', row, (s) => { row.country = s.value; });
+  fillSelect(el.country, claim.countries || [], 'Not set');
+  el.country.value = row.country;
+  el.category = control('select', 'category', row, (s) => {
+    row.description = nextDescription(row.description, row.category, s.value, claim.lists.descriptions);
+    el.desc.value = row.description;
+    row.category = s.value;
+  });
+  fillSelect(el.category, claim.categories || [], 'Pick a category');
+  el.category.value = row.category;
+  el.currency = control('input', 'currency', row, (i) => {
+    i.value = i.value.toUpperCase();
+    row.currency = normalizeCurrency(i.value);
+  });
+  el.currency.maxLength = 3;
+  el.currency.value = row.currency;
+  el.currency.addEventListener('change', () => { el.currency.value = row.currency; });
+  el.amount = control('input', 'amount', row, (i) => { row.amount = parseAmount(i.value); });
+  el.amount.inputMode = 'decimal';
+  el.amount.value = row.amount == null ? '' : formatAmount(row.amount, row.currency);
+  el.amount.addEventListener('blur', () => {
+    if (row.amount > 0) el.amount.value = formatAmount(row.amount, row.currency);
+  });
+  el.sgd = document.createElement('td');
+  el.sgd.className = 'sgd num';
+  el.check = control('input', 'check', row, (c) => { row.checked = c.checked; });
+  el.check.type = 'checkbox';
+  el.remove = button('×', () => removeRow(claim.rows.indexOf(row)));
+  el.remove.className = 'remove';
+  el.tr.append(el.no, cellWith(el.photo), cellWith(el.date), cellWith(el.country), cellWith(el.category),
+    cellWith(el.currency), cellWith(el.amount), el.sgd, cellWith(el.check, el.remove));
+  buildDetail(row, el);
+  return el;
 }
 
-async function readOne(file) {
-  const body = new FormData();
-  body.append('file', file);
-  try {
-    const response = await fetch('/api/extract', { method: 'POST', body });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) return { name: file.name, error: data.detail || ('Error ' + response.status) };
-    return data;
-  } catch (err) {
-    return { name: file.name, error: 'The app did not answer.' };
-  }
+function renderStatus(cells) {
+  if (claim.statusKind !== 'reading') return;
+  const active = claim.queue.filter((e) => e.state !== 'failed').length;
+  const failed = claim.queue.filter((e) => e.state === 'failed');
+  if (!active) claim.notice = null;
+  if (claim.notice) return setStatus(claim.notice, { error: true });
+  const s = readingStatusText({ active, failed: failed.length, firstDetail: failed.length && failed[0].detail,
+    total: claim.rows.length, needsLook: claim.rows.filter((row) => rowFlags(row).length).length,
+    ready: acceptable(claim.rows, cells).length });
+  setStatus(s.text, s);
 }
 
-async function readAll(fileList) {
-  const files = Array.from(fileList);
-  for (let i = 0; i < files.length; i += 1) {
-    statusLine.textContent = 'Reading ' + (i + 1) + ' of ' + files.length + ': ' + files[i].name;
-    addRow(await readOne(files[i]));
-  }
-  statusLine.textContent = files.length ? 'Read ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '.' : '';
-  picker.value = '';
+function render() {
+  syncChildren($('queue'), claim.queue.map(queueItem));
+  $('queue').hidden = !claim.queue.length;
+  $('empty').hidden = claim.rows.length > 0;
+  $('sheet').hidden = claim.rows.length === 0;
+  const month = claimMonth(claim.rows.map((r) => r.date));
+  claim.month = month;
+  const cells = claim.rows.map((row, i) => {
+    if (month && /^[A-Z]{3}$/.test(row.currency) && row.currency !== 'SGD') {
+      ensureRate(row.currency, month);
+      ensureRate('SGD', month);
+    }
+    const cell = sgdCell(row, month, claim.rates);
+    row.el = row.el || buildRow(row);
+    const no = i + 1, name = receiptName(row), el = row.el;
+    el.no.textContent = String(no).padStart(2, '0');
+    el.photo.setAttribute('aria-label', 'Photo and remarks, No. ' + no + ', ' + name);
+    el.photo.setAttribute('aria-expanded', String(Boolean(row.open)));
+    el.date.setAttribute('aria-label', 'Date, No. ' + no);
+    el.country.setAttribute('aria-label', 'Country of booking, No. ' + no);
+    el.category.setAttribute('aria-label', 'Category, No. ' + no);
+    el.currency.setAttribute('aria-label', 'Currency, No. ' + no);
+    el.amount.setAttribute('aria-label', 'Amount, No. ' + no);
+    el.check.setAttribute('aria-label', 'Checked, No. ' + no + ', ' + name);
+    el.remove.setAttribute('aria-label', 'Remove No. ' + no + ', ' + name);
+    el.check.checked = row.checked;
+    el.check.disabled = cell.state !== 'ok';
+    el.check.hidden = rowFlags(row).length > 0;
+    row.el.sgd.textContent = cell.text;
+    return cell;
+  });
+  claim.cells = cells;
+  const trsOf = (rows) => rows.flatMap((row) => (row.open ? [row.el.tr, row.el.detail] : [row.el.tr]));
+  const needs = claim.rows.filter((row) => rowFlags(row).length);
+  const clean = claim.rows.filter((row) => !rowFlags(row).length);
+  const checked = clean.filter((row) => row.checked).length;
+  groups.needs.set(needs.length, 'Fix what is red, compare possible duplicates, then accept.');
+  groups.clean.set(clean.length, checked + ' of ' + clean.length + ' checked');
+  groups.needs.tr.hidden = !needs.length;
+  groups.clean.tr.hidden = !(needs.length && clean.length);
+  syncChildren($('needsRows'), [groups.needs.tr, ...trsOf(needs)]);
+  syncChildren($('cleanRows'), [groups.clean.tr, ...trsOf(clean)]);
+  const ready = acceptable(claim.rows, cells).length;
+  $('acceptAllBtn').textContent = 'Accept ' + ready + ' unflagged';
+  $('acceptAllBtn').hidden = !ready;
+  const download = downloadState({
+    rows: claim.rows.length,
+    active: claim.queue.filter((e) => e.state !== 'failed').length,
+    failed: claim.queue.filter((e) => e.state === 'failed').length,
+    open: claim.rows.filter((row, i) => !isDone(row, cells[i])).length,
+  });
+  $('downloadBtn').disabled = download.disabled;
+  $('downloadLabel').textContent = download.label;
+  $('sheetMeta').textContent = sheetMetaText(claim.rows, month);
+  renderStatus(cells);
 }
 
-picker.addEventListener('change', () => readAll(picker.files));
+const drop = $('drop');
+const picker = $('fileInput');
+picker.addEventListener('change', () => { addFiles(picker.files); picker.value = ''; });
 ['dragenter', 'dragover'].forEach((name) => drop.addEventListener(name, (event) => {
   event.preventDefault();
   drop.classList.add('over');
@@ -125,7 +688,7 @@ picker.addEventListener('change', () => readAll(picker.files));
   event.preventDefault();
   drop.classList.remove('over');
 }));
-drop.addEventListener('drop', (event) => readAll(event.dataTransfer.files));
+drop.addEventListener('drop', (event) => addFiles(event.dataTransfer.files));
 
 fetch('/api/health').then((r) => r.json()).then((h) => {
   const pill = document.getElementById('health');
