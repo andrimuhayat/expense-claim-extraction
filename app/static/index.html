@@ -13,6 +13,9 @@
   .fields { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px 16px; margin-top:10px; }
   .fields label { display:flex; flex-direction:column; font-size:13px; color:var(--muted); }
   .fields input, .fields select { font:inherit; color:var(--ink); }
+  fieldset.fields { border:1px solid var(--line); border-radius:8px; padding:8px 12px 12px; }
+  fieldset.fields legend { font-size:13px; color:var(--muted); padding:0 4px; }
+  [hidden] { display:none !important; }
   h1 { font-size:18px; margin:0; font-weight:600; }
   .pill { font-size:13px; padding:4px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); }
   .pill.ok { color:var(--ok); border-color:var(--ok); }
@@ -24,6 +27,7 @@
   .drop strong { display:block; font-size:16px; }
   .drop span { color:var(--muted); font-size:13px; }
   #status { min-height:22px; margin:12px 0; color:var(--muted); }
+  #status.error { color:var(--bad); }
   table { width:100%; border-collapse:collapse; }
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
   th { background:var(--fill); font-size:13px; font-weight:600; }
@@ -45,6 +49,16 @@
     <label>Reimburse in <select id="payout_currency"></select></label>
     <button type="button" id="downloadBtn" disabled><span id="downloadLabel">Download claim</span></button>
   </div>
+  <fieldset class="fields">
+    <legend>Same on every receipt</legend>
+    <label>Client <input id="client" type="text" list="clientList" placeholder="Client name" autocomplete="off"></label>
+    <datalist id="clientList"></datalist>
+    <label>Project <input id="project" type="text" list="projectList" placeholder="Project name" autocomplete="off"></label>
+    <datalist id="projectList"></datalist>
+    <label>Project code <input id="project_code" type="text" placeholder="Project code" autocomplete="off" spellcheck="false"></label>
+    <label>Chargeable? <select id="chargeable"><option value="">Not set</option></select></label>
+    <label id="otherWrap" hidden>Which entity <input id="chargeable_other_entity" type="text" placeholder="Entity name" autocomplete="off"></label>
+  </fieldset>
 </header>
 <main>
   <label class="drop" id="drop">
@@ -82,6 +96,34 @@ function syncPayout() {
 }
 syncPayout();
 $('office').addEventListener('change', syncPayout);
+
+function setStatus(text, options = {}) {
+  const line = $('status');
+  line.textContent = text;
+  line.className = options.error ? 'error' : '';
+}
+
+function syncOtherEntity() {
+  $('otherWrap').hidden = !claim.chargeable || $('chargeable').value !== claim.chargeable[1];
+}
+$('chargeable').addEventListener('change', syncOtherEntity);
+
+async function loadLists() {
+  const get = (url) => fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(url))));
+  try {
+    [claim.categories, claim.chargeable, claim.countries, claim.lists] = await Promise.all(
+      ['/api/categories', '/api/chargeable-options', '/api/countries', '/api/lists'].map(get));
+  } catch (err) {
+    setStatus("Couldn't load the template lists. Is the app server still running?", { error: true });
+    return;
+  }
+  fillSelect($('chargeable'), claim.chargeable, 'Not set');
+  $('clientList').replaceChildren(...claim.lists.clients.map((v) => new Option(v)));
+  $('projectList').replaceChildren(...claim.lists.projects.map((v) => new Option(v)));
+  syncPayout();
+  claim.listsReady = true;
+}
+loadLists();
 
 const rows = document.getElementById('rows');
 const statusLine = document.getElementById('status');
