@@ -50,3 +50,75 @@ def test_empty_description_marks_the_detail_field_invalid(claim_page):
     expect(p.locator("#sheet tr.receipt p.flags")).to_have_text("Description missing: open the photo")
     desc.fill("Lunch")
     expect(desc).not_to_have_attribute("aria-invalid", "true")
+
+
+def focused_label(p):
+    return p.evaluate("document.activeElement.getAttribute('aria-label')")
+
+
+def test_fixed_row_stays_until_accepted(claim_page):
+    cp = claim_page(extract=EMPTY)
+    p = cp.page
+    cp.add_receipts(1)
+    row = p.locator("#sheet tr.receipt")
+    accept = p.get_by_role("button", name="Accept, No. 1")
+    expect(accept).to_be_disabled()
+    expect(row.locator("input.check")).to_be_hidden()
+    row.locator("input[type=date]").fill("2026-10-05")
+    row.locator("input.currency").fill("MYR")
+    row.locator("input.amount").fill("12.50")
+    row.locator("select.country").select_option("Malaysia")
+    expect(row.locator("p.flags")).to_have_text("")
+    expect(p.locator("tbody.needs tr.receipt")).to_have_count(1)
+    expect(accept).to_be_enabled()
+    accept.click()
+    expect(p.locator("tbody.clean tr.receipt input.check")).to_be_checked()
+    expect(p.locator("tbody.needs tr.receipt")).to_have_count(0)
+    expect(p.locator("#status")).to_have_text("No. 1 accepted.")
+    assert p.evaluate("document.activeElement === document.querySelector('#sheet h2')")
+
+
+def test_country_flag_never_counts_as_unflagged(claim_page):
+    cp = claim_page(extract=lambda i: (200, SHOP if i == 0 else {**SHOP, "amount": 20, "country_of_booking": None}))
+    p = cp.page
+    cp.add_receipts(2)
+    expect(p.locator("#acceptAllBtn")).to_have_text("Accept 1 unflagged")
+    p.click("#acceptAllBtn")
+    needs = p.locator("tbody.needs tr.receipt")
+    expect(needs.locator("td.no")).to_have_text(["02"])
+    expect(needs.locator("p.flags")).to_have_text("Country not set")
+    assert p.evaluate("claim.rows[1].checked") is False
+    p.get_by_role("button", name="Accept, No. 2").click()
+    clean = p.locator("tbody.clean tr.receipt")
+    expect(clean.locator("td.no")).to_have_text(["01", "02"])
+    expect(clean.nth(1).locator("input.check")).to_be_checked()
+    expect(clean.nth(1).locator("p.flags")).to_have_text("Country not set")
+    expect(p.locator("#downloadBtn")).to_be_enabled()
+
+
+def test_accept_moves_focus_to_next_row_needing_a_look(claim_page):
+    second = {**SHOP, "amount": 20, "date": None, "country_of_booking": None}
+    cp = claim_page(extract=lambda i: (200, {**SHOP, "country_of_booking": None} if i == 0 else second))
+    p = cp.page
+    cp.add_receipts(2)
+    p.get_by_role("button", name="Accept, No. 1").click()
+    assert focused_label(p) == "Date, No. 2"
+
+
+def test_accept_button_reads_its_text_and_number(claim_page):
+    cp = claim_page(extract={**SHOP, "country_of_booking": None})
+    p = cp.page
+    cp.add_receipts(1)
+    accept = p.locator("tbody.needs tr.receipt").get_by_role("button", name="Accept, No. 1")
+    expect(accept).to_have_text("Accept")
+
+
+def test_row_moves_only_after_focus_leaves(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(1)
+    p.locator("#sheet input.amount").fill("")
+    expect(p.locator("#sheet tr.receipt p.flags")).to_have_text("Amount missing")
+    expect(p.locator("tbody.clean tr.receipt")).to_have_count(1)
+    p.locator("#employee_name").focus()
+    expect(p.locator("tbody.needs tr.receipt")).to_have_count(1)

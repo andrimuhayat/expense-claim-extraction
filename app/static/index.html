@@ -298,6 +298,9 @@ function rowFromExtract(body, file) {
     sha256: '',
     checked: false,
     touched: false,
+    group: 'clean',
+    rateOnly: false,
+    confirmed: false,
   };
 }
 
@@ -352,6 +355,7 @@ async function readEntry(entry) {
       const row = rowFromExtract(data, entry.file);
       row.sha256 = entry.sha256;
       claim.rows.push(row);
+      row.group = rowFlags(row).length ? 'needs' : 'clean';
       claim.queue.splice(claim.queue.indexOf(entry), 1);
     }
   } catch (err) {
@@ -482,12 +486,45 @@ function showFlags(row, flags) {
   });
 }
 
+const blocks = (flags) => flags.some((f) => f.kind === 'block');
+const holds = (flags) => flags.some((f) => f.kind === 'block' || f.rule === 'dupe');
+
 function isDone(row, cell) {
-  return row.checked && cell.state === 'ok' && rowFlags(row).length === 0;
+  return row.checked && cell.state === 'ok' && !holds(rowFlags(row));
 }
 
 function acceptable(rows, cells) {
-  return rows.filter((row, i) => !row.checked && rowFlags(row).length === 0 && cells[i].state === 'ok');
+  return rows.filter((row, i) => row.group === 'clean' && !row.checked && rowFlags(row).length === 0 && cells[i].state === 'ok');
+}
+
+const hasFocus = (row) => [row.el.tr, row.el.detail].some((node) => node.contains(document.activeElement));
+
+// A row keeps its group while the keyboard focus is inside it.
+function updateGroup(row, flags) {
+  if (hasFocus(row)) return;
+  if (row.group === 'clean' && (blocks(flags) || (flags.length && !row.checked && !row.touched))) {
+    row.group = 'needs';
+    row.rateOnly = flags.every((f) => f.rule === 'rate');
+  } else if (row.group === 'needs' && row.rateOnly && !row.touched && !flags.length) {
+    row.group = 'clean';
+  }
+}
+
+function focusRow(row) {
+  const target = !row.el.accept.disabled ? row.el.accept
+    : row.el.tr.querySelector('[aria-invalid="true"]') || row.el.photo;
+  target.focus();
+}
+
+function acceptRow(row) {
+  Object.assign(row, { checked: true, confirmed: true, group: 'clean', rateOnly: false });
+  claim.statusKind = 'other';
+  render();
+  setStatus('No. ' + (claim.rows.indexOf(row) + 1) + ' accepted.');
+  const needs = claim.rows.filter((r) => r.group === 'needs');
+  const next = needs.find((r) => claim.rows.indexOf(r) > claim.rows.indexOf(row)) || needs[0];
+  if (next) focusRow(next);
+  else (!$('acceptAllBtn').hidden ? $('acceptAllBtn') : $('sheet').querySelector('h2')).focus();
 }
 
 function downloadState({ rows, active, failed, open }) {
@@ -624,12 +661,17 @@ function buildRow(row) {
   el.sgd.className = 'sgd num';
   el.check = control('input', 'check', row, (c) => { row.checked = c.checked; });
   el.check.type = 'checkbox';
+  el.accept = button('Accept', () => acceptRow(row));
   el.remove = button('×', () => removeRow(claim.rows.indexOf(row)));
   el.remove.className = 'remove';
   el.tr.append(el.no, cellWith(el.photo), cellWith(el.date), cellWith(el.country), cellWith(el.category, el.flags),
-    cellWith(el.currency), cellWith(el.amount), el.sgd, cellWith(el.check, el.remove));
+    cellWith(el.currency), cellWith(el.amount), el.sgd, cellWith(el.accept, el.check, el.remove));
   buildDetail(row, el);
   el.desc.setAttribute('aria-describedby', el.flags.id);
+  [el.tr, el.detail].forEach((node) => node.addEventListener('focusout', (event) => {
+    // Deferred: Chrome fires focusout while render itself detaches a focused row.
+    if (![el.tr, el.detail].some((n) => n.contains(event.relatedTarget))) queueMicrotask(render);
+  }));
   return el;
 }
 
@@ -640,7 +682,7 @@ function renderStatus(cells) {
   if (!active) claim.notice = null;
   if (claim.notice) return setStatus(claim.notice, { error: true });
   const s = readingStatusText({ active, failed: failed.length, firstDetail: failed.length && failed[0].detail,
-    total: claim.rows.length, needsLook: claim.rows.filter((row) => rowFlags(row).length).length,
+    total: claim.rows.length, needsLook: claim.rows.filter((row) => row.group === 'needs').length,
     ready: acceptable(claim.rows, cells).length });
   setStatus(s.text, s);
 }
@@ -670,17 +712,24 @@ function render() {
     el.amount.setAttribute('aria-label', 'Amount, No. ' + no);
     el.check.setAttribute('aria-label', 'Checked, No. ' + no + ', ' + name);
     el.remove.setAttribute('aria-label', 'Remove No. ' + no + ', ' + name);
-    el.check.checked = row.checked;
-    el.check.disabled = cell.state !== 'ok';
-    el.check.hidden = rowFlags(row).length > 0;
+    const flags = rowFlags(row);
+    updateGroup(row, flags);
+    const keepOnly = flags.length === 1 && flags[0].rule === 'dupe';
+    el.accept.textContent = keepOnly ? 'Keep both' : 'Accept';
+    el.accept.setAttribute('aria-label', el.accept.textContent + ', No. ' + no);
+    el.accept.disabled = blocks(flags) || cell.state !== 'ok';
+    el.accept.hidden = row.group !== 'needs';
+    el.check.hidden = row.group === 'needs';
+    el.check.checked = row.checked && !holds(flags);
+    el.check.disabled = blocks(flags) || cell.state !== 'ok';
     row.el.sgd.textContent = cell.text;
-    showFlags(row, rowFlags(row));
+    showFlags(row, flags);
     return cell;
   });
   claim.cells = cells;
   const trsOf = (rows) => rows.flatMap((row) => (row.open ? [row.el.tr, row.el.detail] : [row.el.tr]));
-  const needs = claim.rows.filter((row) => rowFlags(row).length);
-  const clean = claim.rows.filter((row) => !rowFlags(row).length);
+  const needs = claim.rows.filter((row) => row.group === 'needs');
+  const clean = claim.rows.filter((row) => row.group === 'clean');
   const checked = clean.filter((row) => row.checked).length;
   groups.needs.set(needs.length, 'Fix what is red, compare possible duplicates, then accept.');
   groups.clean.set(clean.length, checked + ' of ' + clean.length + ' checked');
