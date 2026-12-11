@@ -11,10 +11,11 @@ import re
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 
+import bi_rates
 import lists
 import pdf_pages
 import vision
@@ -66,6 +67,25 @@ def template_lists() -> dict:
         "office_currency": lists.OFFICE_CURRENCY,
         "descriptions": {category: lists.description_for(category) for category in lists.CATEGORIES},
     }
+
+
+@app.get("/api/rates")
+def rates(currency: str, year: int, month: int = Query(ge=1, le=12)) -> dict:
+    """The claim month's Bank Indonesia Sell rate in IDR. Sync: Playwright's sync API refuses the event loop."""
+    rule = {"basis": bi_rates.RATE_RULE_TEXT[bi_rates.RATE_RULE], "rule": bi_rates.RATE_RULE}
+    if currency.strip().upper() == "IDR":
+        return {"currency": "IDR", "year": year, "month": month, "sell_rate_idr": 1.0, "days": None, **rule}
+    try:
+        code = bi_rates.normalize_currency(currency)
+    except bi_rates.UnsupportedCurrency as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        daily = bi_rates.daily_sell_rates(code, year, month)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not read Bank Indonesia's {currency} rate for "
+                                                    f"{year:04d}-{month:02d}: {exc}") from exc
+    return {"currency": code, "year": year, "month": month, "sell_rate_idr": bi_rates.apply_rule(daily),
+            "days": len(daily), **rule}
 
 
 @app.post("/api/extract")
