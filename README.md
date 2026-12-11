@@ -48,7 +48,10 @@ GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 
 | Path | What it holds |
 |---|---|
-| `app/main.py` | FastAPI app: `GET /`, `GET /api/health`, `POST /api/extract`, `GET /api/receipts/{id}/image` |
+| `app/main.py` | FastAPI app: `GET /`, `GET /api/health`; includes the routers of `app/api/` |
+| `app/api/receipts.py` | `POST /api/extract`, `GET /api/receipts/{id}/image` (RCP-1 extends it) |
+| `app/api/rates.py` | no route yet; RCP-2 adds `GET /api/rates` |
+| `app/api/claims.py` | no route yet; RCP-5 adds `POST /api/claims` and `POST /api/claim` |
 | `app/vision.py` | the Gemini call and the parser for its answer |
 | `app/static/index.html` | the page |
 | `app/tests/` | pytest suite; the Gemini call is stubbed and any network call fails the test |
@@ -67,11 +70,20 @@ Each ticket is one part of the finished app with its behaviour and numbered acce
 | [RCP-1](docs/tickets/RCP-1-receipt-reading.md) | template lists, full extraction rules, PDF receipts | skeleton |
 | [RCP-2](docs/tickets/RCP-2-rates-and-conversion.md) | Bank Indonesia daily Sell rates with cache, claim month, cross-rate to SGD | skeleton |
 | [RCP-3](docs/tickets/RCP-3-claim-screen.md) | claim header form, review table | RCP-1, RCP-2 |
-| [RCP-4](docs/tickets/RCP-4-flags-and-rate-slip.md) | flags, possible duplicates, rate slip | RCP-2, RCP-3 |
-| [RCP-5](docs/tickets/RCP-5-excel-claim-file.md) | Excel writer, Receipt tab with images, batch download | RCP-1, RCP-2, RCP-3, RCP-4 |
-| [RCP-6](docs/tickets/RCP-6-visual-finish.md) | the finish in Artefact's style | RCP-3, RCP-4, RCP-5 |
+| [RCP-4](docs/tickets/RCP-4-flags-and-rate-slip.md) | flags, possible duplicates, rate slip, the Download action | RCP-2, RCP-3, RCP-5 |
+| [RCP-5](docs/tickets/RCP-5-excel-claim-file.md) | Excel writer, Receipt tab with images, claim endpoints | RCP-1, RCP-2 |
+| [RCP-6](docs/tickets/RCP-6-visual-finish.md) | the finish in Artefact's style | RCP-3, RCP-4 |
 
-RCP-1 and RCP-2 can run side by side. The same tickets are filed as GitHub issues.
+The tickets run in four waves, and the tickets of one wave touch different files, so they run side by side:
+
+| Wave | Tickets |
+|---|---|
+| 1 | RCP-1, RCP-2 |
+| 2 | RCP-3, RCP-5 |
+| 3 | RCP-4 |
+| 4 | RCP-6 |
+
+The same tickets are filed as GitHub issues.
 
 ## Rules for the exercise
 

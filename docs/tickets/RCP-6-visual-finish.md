@@ -3,7 +3,7 @@ key: RCP-6
 title: Finish the page in Artefact's style
 line: feature
 ui: true
-depends_on: [RCP-3, RCP-4, RCP-5]
+depends_on: [RCP-3, RCP-4]
 files_expected: [app/static/index.html]
 ---
 
@@ -166,7 +166,7 @@ This ticket may change earlier tests in two ways only:
 2. At a viewport of 1440 by 900 with two receipts, the page has two columns; the slip is between 320 and 380px wide with background `rgb(14, 23, 55)`, a 16px radius and a `::before` whose `background-image` contains `radial-gradient`; the header band and the slip stay in view after the page scrolls by 600px; the total figure computes to `font-size: 40px`, weight 600, colour `rgb(255, 255, 255)` in a Geist stack; the dot before `TOTAL SGD` computes to background `rgb(255, 100, 54)`; the form title computes to an EB Garamond stack.
 3. At a viewport of 1366 by 800 a claim-detail input in the header computes to 160px wide. At 1024 by 800 the slip sits below the table with a width of at most 560px, the header scrolls away with the page, and the table header shows the compact `TOTAL SGD` figure. At 900 by 800 the table scrolls sideways inside its panel and the page itself has no sideways scroll. At 480 by 800 the Download button spans the header's content width.
 4. A text search of the page's CSS finds `#FF6436` or `var(--accent)` only in rules for the total's dot, focus on the header band and the slip, and the progress bar, and `--danger` only in rules for errors and invalid states; an Amount cell with a blocking flag shows a `rgb(180, 35, 24)` border, a focused cell shows an `rgb(14, 23, 55)` border and outline, and a focused header field shows an `rgb(255, 100, 54)` outline.
-5. With `prefers-reduced-motion: reduce` emulated, a new receipt's slip line and table row appear with no animation (`animation-name: none`), and every behaviour criterion of RCP-3 part A to RCP-5 part C still passes.
+5. With `prefers-reduced-motion: reduce` emulated, a new receipt's slip line and table row appear with no animation (`animation-name: none`), and every behaviour criterion of RCP-3 part A to RCP-4 part C still passes.
 
 ## Out of scope
 

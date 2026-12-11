@@ -34,7 +34,7 @@ An employee drops a month of receipts at once and must check each one before it 
 | Employee | `employee_name` | text input | placeholder `Your full name`, `autocomplete="name"`, empty at load |
 | Office | `office` | select | options `SG`, `MY`, `ID` in this order; `ID` selected at load |
 | Reimburse in | `payout_currency` | select | 15 options in this order: `SGD, IDR, MYR, USD, EUR, GBP, AUD, JPY, CNY, HKD, KRW, PHP, THB, VND, AED` |
-| Download | `downloadBtn` | button | label element `downloadLabel` with the text `Download claim`; disabled; wired in part B and RCP-5 part C |
+| Download | `downloadBtn` | button | label element `downloadLabel` with the text `Download claim`; disabled; wired in part B and RCP-4 part C |
 
 "Reimburse in" rules:
 - At load it holds the office's currency from `office_currency` of `GET /api/lists`: ID gives IDR, MY gives MYR, SG gives SGD. Before the lists arrive the page uses the same built-in map.
@@ -77,7 +77,7 @@ Status text, updated on every input:
 At load the page requests `/api/categories`, `/api/chargeable-options`, `/api/countries` and `/api/lists` in parallel. When any of them fails, the status line (a `role="status"` element with the id `status`) shows `Couldn't load the template lists. Is the app server still running?` in its error style.
 
 #### Values kept in the page only
-Nothing in the header is saved between page loads. The header values travel to the server only in the download request (RCP-5 part C).
+Nothing in the header is saved between page loads. The header values travel to the server only in the download request (RCP-4 part C).
 
 ### Part B: Build the receipt review table
 
@@ -261,10 +261,10 @@ A row is done when it is checked, converted and free of the problems RCP-4 part 
 
 ## Out of scope
 
-- Sending the header values and the missing-name check at download (RCP-5 part C).
+- Sending the header values and the missing-name check at download (RCP-4 part C).
 - Writing the header cells and the sign-off block to the file (RCP-5 part A).
 - The header's colours, sticky behaviour and responsive layout (RCP-6).
-- The download request (RCP-5 part C).
+- The download request (RCP-4 part C).
 - Colours, type, column widths, motion and responsive layout (RCP-6).
 - Server-side validation of the claim request (RCP-5 part C).
 - The flag rules, the possible-duplicate check and the Accept flow under "Needs a look" (RCP-4 part A).
