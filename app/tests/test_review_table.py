@@ -312,3 +312,109 @@ def test_editing_marks_row_touched(claim_page):
     assert p.evaluate("claim.rows[0].touched") is False
     p.locator("#sheet input[type=date]").fill("2026-10-06")
     assert p.evaluate("claim.rows[0].touched") is True
+
+
+def test_accept_unflagged_checks_rows_and_enables_download(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(3)
+    expect(p.locator("#acceptAllBtn")).to_have_text("Accept 3 unflagged")
+    expect(p.locator("#downloadBtn")).to_be_disabled()
+    expect(p.locator("#downloadLabel")).to_have_text("3 to check")
+    p.click("#acceptAllBtn")
+    expect(p.locator("#acceptAllBtn")).to_be_hidden()
+    expect(p.locator("tbody.clean .hint")).to_have_text("3 of 3 checked")
+    expect(p.locator("tbody.clean tr.group")).to_be_hidden()
+    expect(p.locator("#sheet tr.receipt input.check:checked")).to_have_count(3)
+    expect(p.locator("#downloadBtn")).to_be_enabled()
+    expect(p.locator("#downloadLabel")).to_have_text("Download · 3 receipts")
+    expect(p.locator("#status")).to_have_text("Accepted 3 receipts. Every receipt is checked; download when ready.")
+    assert p.evaluate("document.activeElement.id") == "downloadBtn"
+
+
+def test_download_label_table(claim_page):
+    p = claim_page().page
+    cases = [({"rows": 0, "active": 0, "failed": 0, "open": 0}, {"disabled": True, "label": "Download claim"}),
+             ({"rows": 3, "active": 2, "failed": 1, "open": 3}, {"disabled": True, "label": "Reading receipts…"}),
+             ({"rows": 3, "active": 0, "failed": 2, "open": 3}, {"disabled": True, "label": "2 unread: retry or remove"}),
+             ({"rows": 3, "active": 0, "failed": 0, "open": 1}, {"disabled": True, "label": "1 to check"}),
+             ({"rows": 1, "active": 0, "failed": 0, "open": 0}, {"disabled": False, "label": "Download · 1 receipt"})]
+    for state, expected in cases:
+        assert p.evaluate("s => downloadState(s)", state) == expected
+
+
+def test_download_shows_reading_while_files_are_read(claim_page):
+    cp = claim_page(hold_extract=True)
+    p = cp.page
+    cp.choose(*synthetic(2))
+    expect(p.locator("#downloadLabel")).to_have_text("Download claim")
+    cp.release_extract(0)
+    expect(p.locator("#sheet tr.receipt")).to_have_count(1)
+    expect(p.locator("#downloadLabel")).to_have_text("Reading receipts…")
+    expect(p.locator("#downloadBtn")).to_be_disabled()
+
+
+def test_checkbox_disabled_until_converted(claim_page):
+    cp = claim_page(hold_rates=True)
+    p = cp.page
+    cp.add_receipts(1)
+    check = p.locator("#sheet tr.receipt input.check")
+    expect(check).to_be_disabled()
+    cp.release_rates()
+    expect(check).to_be_enabled()
+    check.check()
+    assert p.evaluate("claim.rows[0].checked && claim.rows[0].touched") is True
+    expect(p.locator("tbody.clean .hint")).to_have_text("1 of 1 checked")
+    expect(p.locator("#downloadLabel")).to_have_text("Download · 1 receipt")
+
+
+def test_editing_never_unchecks(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(1)
+    check = p.locator("#sheet tr.receipt input.check")
+    check.check()
+    p.locator("#sheet input.amount").fill("20")
+    expect(p.locator("#sheet td.sgd")).to_have_text("6.30")
+    expect(check).to_be_checked()
+
+
+def test_row_flags_empty_until_rcp4(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(1)
+    assert p.evaluate("rowFlags(claim.rows[0])") == []
+    expect(p.locator("tbody.needs tr.group")).to_be_hidden()
+    expect(p.locator("tbody.needs tr.receipt")).to_have_count(0)
+    expect(p.locator("tbody.clean tr.receipt")).to_have_count(1)
+
+
+def test_flagged_rows_sit_under_needs_a_look(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(3)
+    p.evaluate("rowFlags = (row) => (row.fileName === 'r1.png' ? ['test flag'] : []); render()")
+    expect(p.locator("tbody.needs tr.receipt td.no")).to_have_text(["02"])
+    expect(p.locator("tbody.needs tr.group")).to_contain_text("Needs a look · 1")
+    expect(p.locator("tbody.needs tr.group")).to_contain_text("Fix what is red, compare possible duplicates, then accept.")
+    expect(p.locator("tbody.clean tr.group")).to_be_visible()
+    expect(p.locator("tbody.clean tr.group")).to_contain_text("No issues found · 2")
+    expect(p.locator("tbody.clean tr.receipt td.no")).to_have_text(["01", "03"])
+    expect(p.locator("#acceptAllBtn")).to_have_text("Accept 2 unflagged")
+    p.click("#acceptAllBtn")
+    expect(p.locator("#status")).to_have_text("Accepted 2 receipts. 1 still needs a look at the top of the table.")
+    assert p.evaluate("document.activeElement.tagName") == "H2"
+    assert p.evaluate("readingStatusText({active: 0, failed: 0, total: 3, needsLook: 2, ready: 1}).text") == (
+        "All 3 receipts read. 2 need a look at the top of the table. "
+        "Check the rest against their photos, then accept 1 unflagged.")
+
+
+def test_accept_focuses_heading_while_rows_unchecked(claim_page):
+    cp = claim_page(extract=lambda i: (200, SHOP if i == 0 else {**SHOP, "currency": "USD"}))
+    p = cp.page
+    cp.add_receipts(2)
+    expect(p.locator("#sheet td.sgd")).to_have_text(["3.94", "no rate"])
+    p.click("#acceptAllBtn")
+    assert p.evaluate("document.activeElement === document.querySelector('#sheet h2')")
+    assert p.get_attribute("#sheet h2", "tabindex") == "-1"
+    expect(p.locator("#downloadLabel")).to_have_text("1 to check")

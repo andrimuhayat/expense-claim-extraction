@@ -50,6 +50,9 @@
   button.photo { padding:0; border:0; background:none; cursor:pointer; }
   tr.detail td { background:var(--fill); }
   tr.detail img, tr.detail object { width:auto; height:auto; max-width:320px; max-height:320px; display:block; }
+  tr.group th { font-weight:600; }
+  tr.group .hint { font-weight:400; color:var(--muted); margin-left:8px; }
+  #acceptAllBtn { margin:0 0 8px; }
   .detail-fields { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:flex-end; margin-top:8px; }
   .detail-fields label { display:flex; flex-direction:column; font-size:13px; color:var(--muted); }
 </style>
@@ -101,10 +104,12 @@
   <section id="sheet" hidden>
     <h2 tabindex="-1">Receipts</h2>
     <p id="sheetMeta"></p>
+    <button type="button" id="acceptAllBtn" hidden></button>
     <table>
       <thead>
         <tr><th scope="col">No.</th><th scope="col">Photo</th><th scope="col">Date</th><th scope="col">Country</th><th scope="col">Category</th><th scope="col">Currency</th><th scope="col" class="num">Amount</th><th scope="col" class="num">In SGD</th><th scope="col">Checked</th></tr>
       </thead>
+      <tbody id="needsRows" class="needs"></tbody>
       <tbody id="cleanRows" class="clean"></tbody>
     </table>
   </section>
@@ -451,6 +456,58 @@ function buildDetail(row, el) {
   el.detail.append(td);
 }
 
+// RCP-4 part A fills in the flag rules.
+function rowFlags(row) {
+  return [];
+}
+
+function isDone(row, cell) {
+  return row.checked && cell.state === 'ok' && rowFlags(row).length === 0;
+}
+
+function acceptable(rows, cells) {
+  return rows.filter((row, i) => !row.checked && rowFlags(row).length === 0 && cells[i].state === 'ok');
+}
+
+function downloadState({ rows, active, failed, open }) {
+  if (!rows) return { disabled: true, label: 'Download claim' };
+  if (active) return { disabled: true, label: 'Reading receipts…' };
+  if (failed) return { disabled: true, label: failed + ' unread: retry or remove' };
+  if (open) return { disabled: true, label: open + ' to check' };
+  return { disabled: false, label: 'Download · ' + plural(rows, 'receipt') };
+}
+
+function acceptedText(n, stillToLook) {
+  return 'Accepted ' + plural(n, 'receipt') + '.' + (stillToLook
+    ? ' ' + stillToLook + (stillToLook === 1 ? ' still needs' : ' still need') + ' a look at the top of the table.'
+    : ' Every receipt is checked; download when ready.');
+}
+
+function acceptAll() {
+  const rows = acceptable(claim.rows, claim.cells);
+  rows.forEach((row) => { row.checked = true; });
+  claim.statusKind = 'other';
+  render();
+  setStatus(acceptedText(rows.length, claim.rows.filter((row, i) => !isDone(row, claim.cells[i])).length));
+  (claim.rows.some((row) => !row.checked) ? $('sheet').querySelector('h2') : $('downloadBtn')).focus();
+}
+$('acceptAllBtn').addEventListener('click', acceptAll);
+
+function groupHeader(title) {
+  const tr = document.createElement('tr');
+  tr.className = 'group';
+  const th = document.createElement('th');
+  th.colSpan = 9;
+  th.scope = 'colgroup';
+  const titleEl = document.createElement('span');
+  const hint = document.createElement('span');
+  hint.className = 'hint';
+  th.append(titleEl, ' ', hint);
+  tr.append(th);
+  return { tr, title: titleEl, hint, set(n, hintText) { titleEl.textContent = title + ' · ' + n; hint.textContent = hintText; } };
+}
+const groups = { needs: groupHeader('Needs a look'), clean: groupHeader('No issues found') };
+
 function cellWith(...children) {
   const td = document.createElement('td');
   td.append(...children);
@@ -526,8 +583,8 @@ function renderStatus(cells) {
   if (!active) claim.notice = null;
   if (claim.notice) return setStatus(claim.notice, { error: true });
   const s = readingStatusText({ active, failed: failed.length, firstDetail: failed.length && failed[0].detail,
-    total: claim.rows.length, needsLook: 0,
-    ready: claim.rows.filter((row, i) => !row.checked && cells[i].state === 'ok').length });
+    total: claim.rows.length, needsLook: claim.rows.filter((row) => rowFlags(row).length).length,
+    ready: acceptable(claim.rows, cells).length });
   setStatus(s.text, s);
 }
 
@@ -556,10 +613,34 @@ function render() {
     el.amount.setAttribute('aria-label', 'Amount, No. ' + no);
     el.check.setAttribute('aria-label', 'Checked, No. ' + no + ', ' + name);
     el.remove.setAttribute('aria-label', 'Remove No. ' + no + ', ' + name);
+    el.check.checked = row.checked;
+    el.check.disabled = cell.state !== 'ok';
+    el.check.hidden = rowFlags(row).length > 0;
     row.el.sgd.textContent = cell.text;
     return cell;
   });
-  syncChildren($('cleanRows'), claim.rows.flatMap((row) => (row.open ? [row.el.tr, row.el.detail] : [row.el.tr])));
+  claim.cells = cells;
+  const trsOf = (rows) => rows.flatMap((row) => (row.open ? [row.el.tr, row.el.detail] : [row.el.tr]));
+  const needs = claim.rows.filter((row) => rowFlags(row).length);
+  const clean = claim.rows.filter((row) => !rowFlags(row).length);
+  const checked = clean.filter((row) => row.checked).length;
+  groups.needs.set(needs.length, 'Fix what is red, compare possible duplicates, then accept.');
+  groups.clean.set(clean.length, checked + ' of ' + clean.length + ' checked');
+  groups.needs.tr.hidden = !needs.length;
+  groups.clean.tr.hidden = !(needs.length && clean.length);
+  syncChildren($('needsRows'), [groups.needs.tr, ...trsOf(needs)]);
+  syncChildren($('cleanRows'), [groups.clean.tr, ...trsOf(clean)]);
+  const ready = acceptable(claim.rows, cells).length;
+  $('acceptAllBtn').textContent = 'Accept ' + ready + ' unflagged';
+  $('acceptAllBtn').hidden = !ready;
+  const download = downloadState({
+    rows: claim.rows.length,
+    active: claim.queue.filter((e) => e.state !== 'failed').length,
+    failed: claim.queue.filter((e) => e.state === 'failed').length,
+    open: claim.rows.filter((row, i) => !isDone(row, cells[i])).length,
+  });
+  $('downloadBtn').disabled = download.disabled;
+  $('downloadLabel').textContent = download.label;
   $('sheetMeta').textContent = sheetMetaText(claim.rows, month);
   renderStatus(cells);
 }
