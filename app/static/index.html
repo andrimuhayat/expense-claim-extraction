@@ -121,6 +121,12 @@
     <p id="slipWho"></p>
     <ol id="lines"></ol>
     <p id="linesEmpty">No receipts yet. Each one prints here with its converted amount once it is read.</p>
+    <section aria-labelledby="ratesHead">
+      <h3 id="ratesHead">BI KURS TRANSAKSI · SELL MAX</h3>
+      <dl id="rates"></dl>
+      <p id="ratesEmpty">Rates appear here once a receipt needs converting.</p>
+      <p>Highest daily BI Sell rate in the claim month, for every receipt, cross-rated through IDR.</p>
+    </section>
     <p><span id="totalCur">TOTAL SGD</span> <span id="total">0.00</span></p>
     <p id="payTotal" hidden><span id="payLabel"></span> <span id="payValue"></span></p>
     <p id="totalNote"></p>
@@ -777,11 +783,8 @@ function render() {
   $('sheet').hidden = claim.rows.length === 0;
   const month = claimMonth(claim.rows.map((r) => r.date));
   claim.month = month;
+  slipRateCodes(claim.rows, month, $('payout_currency').value).forEach((code) => ensureRate(code, month));
   const cells = claim.rows.map((row, i) => {
-    if (month && /^[A-Z]{3}$/.test(row.currency) && row.currency !== 'SGD') {
-      ensureRate(row.currency, month);
-      ensureRate('SGD', month);
-    }
     const cell = sgdCell(row, month, claim.rates);
     row.el = row.el || buildRow(row);
     const no = i + 1, name = receiptName(row), el = row.el;
@@ -837,9 +840,10 @@ function render() {
   renderSlip(cells, month);
 }
 
+const fixed = (n, digits) => n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
 function slipAmount(amount, currency) {
-  const digits = WHOLE_CURRENCIES.includes(currency) ? 0 : 2;
-  return amount.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return fixed(amount, WHOLE_CURRENCIES.includes(currency) ? 0 : 2);
 }
 
 function slipHeading(month, name, office) {
@@ -880,9 +884,68 @@ function slipLine(row, cell, i) {
   }
   li.append(span('desc', receiptName(row)), span('sub', date + ' · ' + (row.category || 'no category')),
     span('value', cell.state === 'ok' ? cell.text : LINE_VALUE[cell.state]),
-    span('orig', !/^[A-Z]{3}$/.test(code) ? '???' : row.amount == null ? '–' : code + ' ' + slipAmount(row.amount, code)));
+    span('orig', (/^[A-Z]{3}$/.test(code) ? code : '???') + ' ' + (row.amount == null ? '–' : slipAmount(row.amount, code))));
   if (cell.state === 'error') li.append(span('reason', 'No Bank Indonesia rate. Remove it or convert by hand.'));
   return li;
+}
+
+// Every rate the claim needs: SGD, each receipt's currency and the payout currency, SGD first.
+function slipRateCodes(rows, month, payout) {
+  if (!month) return [];
+  const codes = new Set();
+  rows.forEach((row) => {
+    if (/^[A-Z]{3}$/.test(row.currency) && !(row.currency === 'SGD' && payout === 'SGD')) {
+      ['SGD', row.currency, payout].forEach((code) => codes.add(code));
+    }
+  });
+  return [...codes].sort((a, b) => (a === 'SGD' ? -1 : b === 'SGD' ? 1 : a.localeCompare(b)));
+}
+
+const monthTerm = (month) => monthName(month) + ' ' + month.slice(0, 4);
+
+function rateRowText(code, month, rates) {
+  const term = code + ' ' + monthTerm(month);
+  const sgd = rates.get('SGD:' + month) || {};
+  if (code === 'IDR') {
+    return { term, main: 'base currency', small: sgd.status === 'ok' ? '10,000 IDR = ' + fixed(10000 / sgd.rate, 4) + ' SGD' : ' ', retry: false };
+  }
+  const entry = rates.get(code + ':' + month) || { status: 'pending' };
+  if (entry.status === 'error') return { term, main: entry.detail, small: '', retry: entry.httpStatus !== 422 };
+  if (entry.status !== 'ok') return { term, main: 'reading Bank Indonesia…', small: 'first lookup of a month: about 10 s', retry: false };
+  const main = fixed(entry.rate, 2) + ' IDR';
+  if (code === 'SGD') return { term, main, small: 'per 1 SGD · max of ' + entry.days + ' days', retry: false };
+  const cross = sgd.status === 'ok' ? ' · 1 ' + code + ' = ' + fixed(entry.rate / sgd.rate, 4) + ' SGD' : '';
+  return { term, main, small: 'max of ' + entry.days + ' days' + cross, retry: false };
+}
+
+function retryRate(code, month) {
+  claim.rates.delete(code + ':' + month);
+  render();
+}
+
+function renderRates(month) {
+  const rows = slipRateCodes(claim.rows, month, $('payout_currency').value).map((code) => ({ code, ...rateRowText(code, month, claim.rates) }));
+  $('ratesEmpty').hidden = rows.length > 0;
+  const key = JSON.stringify(rows);
+  if ($('rates').dataset.key === key) return;  // unchanged: keep a focused Try again button in place
+  $('rates').dataset.key = key;
+  $('rates').replaceChildren(...rows.flatMap((r) => {
+    const dt = document.createElement('dt');
+    dt.textContent = r.term;
+    const dd = document.createElement('dd');
+    const small = span('small', r.small);
+    if (r.retry) small.append(button('Try again', () => retryRate(r.code, month), 'Try again, ' + r.term));
+    dd.append(span('main', r.main), small);
+    return [dt, dd];
+  }));
+}
+
+function payoutText(total, month, payout, rates) {
+  const rate = (c) => (c === 'IDR' ? { status: 'ok', rate: 1 } : rates.get(c + ':' + month) || { status: 'pending' });
+  const from = rate('SGD'), to = rate(payout);
+  if (from.status === 'error' || to.status === 'error') return 'no rate';  // the ticket names no text for this
+  if (from.status !== 'ok' || to.status !== 'ok') return 'rate…';
+  return slipAmount(total * from.rate / to.rate, payout);
 }
 
 function renderSlip(cells, month) {
@@ -894,6 +957,11 @@ function renderSlip(cells, month) {
   claim.total = cells.reduce((sum, cell) => sum + (cell.state === 'ok' ? cell.value : 0), 0);
   $('total').textContent = SGD_FORMAT.format(claim.total);
   $('sheetTotal').textContent = 'TOTAL SGD ' + SGD_FORMAT.format(claim.total);
+  renderRates(month);
+  const payout = $('payout_currency').value;
+  $('payTotal').hidden = payout === 'SGD' || !claim.rows.length || !month;
+  $('payLabel').textContent = 'REIMBURSED IN ' + payout;
+  $('payValue').textContent = month ? payoutText(claim.total, month, payout, claim.rates) : '';
   const count = (state) => cells.filter((cell) => cell.state === state).length;
   const note = slipNoteText({ receipts: claim.rows.length, error: count('error'), incomplete: count('incomplete'),
     pending: count('pending'), open: claim.rows.filter((row, i) => !isDone(row, cells[i])).length });

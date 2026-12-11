@@ -82,7 +82,8 @@ class ClaimPage:
             response = self.client.get("/api/rates?" + urlparse(route.request.url).query)
             return _json(route, response.status_code, response.json())
         if key in self.rates:
-            _json(route, 200, {"currency": key[0], "year": key[1], "month": key[2], "sell_rate_idr": self.rates[key]})
+            _json(route, 200, {"currency": key[0], "year": key[1], "month": key[2], "sell_rate_idr": self.rates[key],
+                                  "days": 22})
         else:
             _json(route, 502, {"detail": "no rate"})
 

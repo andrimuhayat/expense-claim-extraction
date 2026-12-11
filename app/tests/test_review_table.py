@@ -216,7 +216,8 @@ def test_sgd_row_needs_no_rate_request(claim_page):
     p = cp.page
     cp.add_receipts(1)
     expect(p.locator("td.sgd")).to_have_text("20.00")
-    assert cp.rate_calls == []
+    # RCP-4 ticket line 119: the slip's rates block shows SGD for a claim reimbursed in IDR (office ID).
+    assert cp.rate_calls == [("SGD", 2026, 10)]
 
 
 def test_sheet_meta_month_spans(claim_page):
