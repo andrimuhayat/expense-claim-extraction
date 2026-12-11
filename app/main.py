@@ -15,6 +15,8 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 
+import lists
+import pdf_pages
 import vision
 
 APP_DIR = Path(__file__).parent
@@ -42,19 +44,56 @@ def health() -> dict:
     return {"status": "ok", "model": cfg["model"], "gemini_key_set": bool(cfg["api_key"])}
 
 
+@app.get("/api/categories")
+def categories() -> list[str]:
+    return list(lists.CATEGORIES)
+
+
+@app.get("/api/countries")
+def countries() -> list[str]:
+    return list(lists.COUNTRIES_OF_BOOKING)
+
+
+@app.get("/api/chargeable-options")
+def chargeable_options() -> list[str]:
+    return list(lists.CHARGEABLE_OPTIONS)
+
+
+@app.get("/api/lists")
+def template_lists() -> dict:
+    return lists.all_lists()
+
+
 @app.post("/api/extract")
 async def extract(file: UploadFile = File(...)) -> dict:
+    if not vision.settings()["api_key"]:
+        raise HTTPException(status_code=500, detail=vision.MISSING_KEY)
     receipt_id = str(uuid.uuid4())
     data = await file.read()
-    suffix = Path(file.filename or "receipt.jpg").suffix or ".jpg"
-    (UPLOADS_DIR / f"{receipt_id}{suffix}").write_bytes(data)
-    media_type = mimetypes.guess_type(f"receipt{suffix}")[0] or "image/jpeg"
+    pages_read = None
+    if pdf_pages.is_pdf(data):
+        # Only the stacked picture is stored; the PDF itself never reaches the disk.
+        try:
+            pages = pdf_pages.render_pages(data)
+        except pdf_pages.PdfError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        stored = pdf_pages.png_bytes(pdf_pages.stack(pages))
+        (UPLOADS_DIR / f"{receipt_id}.png").write_bytes(stored)
+        images = ([("image/png", stored)] if len(pages) == 1
+                  else [("image/png", pdf_pages.png_bytes(page)) for page in pages])
+        pages_read = len(pages)
+    else:
+        suffix = Path(file.filename or "receipt.jpg").suffix or ".jpg"
+        (UPLOADS_DIR / f"{receipt_id}{suffix}").write_bytes(data)
+        media_type = mimetypes.guess_type(f"receipt{suffix}")[0] or "image/jpeg"
+        images = [(media_type, data)]
     try:
-        extracted = vision.extract_receipt_images([(media_type, data)])
+        extracted = vision.extract_receipt_images(images)
     except vision.ExtractionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    return {"receipt_id": receipt_id, "image_url": f"/api/receipts/{receipt_id}/image", **extracted.as_dict()}
+    return {"receipt_id": receipt_id, "image_url": f"/api/receipts/{receipt_id}/image", **extracted.as_dict(),
+            "rendered_from_pdf": pages_read is not None, "pdf_pages_read": pages_read}
 
 
 @app.get("/api/receipts/{receipt_id}/image")
