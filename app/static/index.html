@@ -457,9 +457,29 @@ function buildDetail(row, el) {
   el.detail.append(td);
 }
 
-// RCP-4 part A fills in the flag rules.
+const FIELD_OF_RULE = { date: 'date', category: 'category', currency: 'currency', amount: 'amount', desc: 'desc', rate: 'currency' };
+
+// The flag rules of RCP-4 part A, in the ticket's order.
 function rowFlags(row) {
-  return [];
+  const flags = [];
+  const block = (rule, text) => flags.push({ rule, kind: 'block', text });
+  if (!MONTH_RE.test((row.date || '').slice(0, 7))) block('date', 'Date missing');
+  if (!row.category) block('category', 'Pick a category');
+  if (!/^[A-Z]{3}$/.test(normalizeCurrency(row.currency))) block('currency', 'Currency missing');
+  if (row.amount == null || row.amount <= 0) block('amount', 'Amount missing');
+  if (!String(row.description || '').trim()) block('desc', 'Description missing: open the photo');
+  if (!row.country) flags.push({ rule: 'country', kind: 'look', text: 'Country not set' });
+  return flags;
+}
+
+function showFlags(row, flags) {
+  const el = row.el;
+  el.flags.textContent = flags.map((f) => f.text ?? String(f)).join(' · ');
+  el.flags.dataset.kind = flags.some((f) => f.kind === 'block') ? 'block' : 'look';
+  ['date', 'category', 'currency', 'amount', 'desc'].forEach((field) => {
+    if (flags.some((f) => f.kind === 'block' && FIELD_OF_RULE[f.rule] === field)) el[field].setAttribute('aria-invalid', 'true');
+    else el[field].removeAttribute('aria-invalid');
+  });
 }
 
 function isDone(row, cell) {
@@ -596,15 +616,20 @@ function buildRow(row) {
   el.amount.addEventListener('blur', () => {
     if (row.amount > 0) el.amount.value = formatAmount(row.amount, row.currency);
   });
+  el.flags = document.createElement('p');
+  el.flags.className = 'flags';
+  el.flags.id = 'flags-' + row.id;
+  [el.date, el.category, el.currency, el.amount].forEach((f) => f.setAttribute('aria-describedby', el.flags.id));
   el.sgd = document.createElement('td');
   el.sgd.className = 'sgd num';
   el.check = control('input', 'check', row, (c) => { row.checked = c.checked; });
   el.check.type = 'checkbox';
   el.remove = button('×', () => removeRow(claim.rows.indexOf(row)));
   el.remove.className = 'remove';
-  el.tr.append(el.no, cellWith(el.photo), cellWith(el.date), cellWith(el.country), cellWith(el.category),
+  el.tr.append(el.no, cellWith(el.photo), cellWith(el.date), cellWith(el.country), cellWith(el.category, el.flags),
     cellWith(el.currency), cellWith(el.amount), el.sgd, cellWith(el.check, el.remove));
   buildDetail(row, el);
+  el.desc.setAttribute('aria-describedby', el.flags.id);
   return el;
 }
 
@@ -649,6 +674,7 @@ function render() {
     el.check.disabled = cell.state !== 'ok';
     el.check.hidden = rowFlags(row).length > 0;
     row.el.sgd.textContent = cell.text;
+    showFlags(row, rowFlags(row));
     return cell;
   });
   claim.cells = cells;
