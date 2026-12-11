@@ -22,22 +22,30 @@ LIST_PATHS = ("/api/categories", "/api/chargeable-options", "/api/countries", "/
 ORIGIN = "http://127.0.0.1"
 
 
+_SHARED: dict = {}
+
+
 @pytest.fixture(scope="session")
 def browser():
-    pw = sync_playwright().start()
-    launched = None
-    for options in ({}, {"channel": "chrome"}):
-        try:
-            launched = pw.chromium.launch(**options)
-            break
-        except Exception:
-            continue
-    if launched is None:
-        pw.stop()
+    # Each test module that imports this fixture gets its own copy; they share one Playwright.
+    owner = "pw" not in _SHARED
+    if owner:
+        _SHARED["pw"] = sync_playwright().start()
+        _SHARED["browser"] = None
+        for options in ({}, {"channel": "chrome"}):
+            try:
+                _SHARED["browser"] = _SHARED["pw"].chromium.launch(**options)
+                break
+            except Exception:
+                continue
+        if _SHARED["browser"] is None:
+            _SHARED["pw"].stop()
+    if _SHARED["browser"] is None:
         pytest.skip("no Chromium for the page tests: run .venv/bin/python3 -m playwright install chromium")
-    yield launched
-    launched.close()
-    pw.stop()
+    yield _SHARED["browser"]
+    if owner:
+        _SHARED["browser"].close()
+        _SHARED.pop("pw").stop()
 
 
 def _json(route: Route, status: int, body) -> None:
@@ -93,6 +101,7 @@ def claim_page(browser):
         html = client.get("/").text
         served = {path: client.get(path).json() for path in LIST_PATHS}
         context = browser.new_context()
+        context.set_default_timeout(5000)
         contexts.append(context)
         cp = ClaimPage(page=context.new_page(), rates=dict(rates), served=served)
 
