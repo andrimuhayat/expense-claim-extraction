@@ -4,7 +4,7 @@ title: Read receipts with the template lists, the full rules and PDF support
 line: feature
 ui: false
 depends_on: []
-files_expected: [app/lists.py, app/main.py, app/tests/test_lists.py, app/vision.py, app/tests/test_vision.py, app/tests/test_extract.py, app/pdf_pages.py, app/requirements.txt, app/tests/test_pdf.py]
+files_expected: [app/lists.py, app/api/receipts.py, app/tests/test_lists.py, app/vision.py, app/tests/test_vision.py, app/tests/test_extract.py, app/pdf_pages.py, app/tests/test_pdf.py]
 ---
 
 ## Parts
@@ -24,6 +24,8 @@ The claim form accepts only the values of its own dropdowns. Give the page one s
 The skeleton asks Gemini for five fields. A claim row needs more: a category from the template's list, the claim description that follows from it, the country of booking, the right date for a hotel stay, and remarks a finance reviewer can read in one line. Extend the prompt and the parser so a receipt arrives in the review table ready to accept, and so a bad model answer becomes a clear error.
 
 Airlines, hotels and software vendors send receipts as PDF. Accept a PDF upload wherever an image is accepted today. The model reads the first pages as images, and the claim keeps one picture of those pages so the reviewer and the Receipt tab show what the model saw. A PDF that cannot be opened is refused with advice the user can act on.
+
+The receipt routes live in `app/api/receipts.py`. `pypdfium2` for part C is already pinned in `app/requirements.txt`.
 
 ## Behaviour to reproduce
 

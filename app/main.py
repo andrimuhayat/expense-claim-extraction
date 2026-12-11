@@ -1,27 +1,21 @@
 """Expense claim extraction: the skeleton.
 
 Upload one receipt image, Gemini reads it, the page lists the fields.
-The tickets in docs/tickets/ add the rest of the claim flow.
+The tickets in docs/tickets/ add the rest of the claim flow. Routes live in api/, one module per area.
 """
 from __future__ import annotations
 
-import mimetypes
 import os
-import re
-import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import HTMLResponse
 
 import vision
+from api import claims, rates, receipts
 
 APP_DIR = Path(__file__).parent
-UPLOADS_DIR = APP_DIR / "uploads"
-UPLOADS_DIR.mkdir(exist_ok=True)
-
-_RECEIPT_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 app = FastAPI(title="Expense claim extraction")
 # Requests whose Host is another machine are refused, which stops DNS-rebinding pages
@@ -29,6 +23,10 @@ app = FastAPI(title="Expense claim extraction")
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("RECEIPT_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
                  if h.strip()]
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+
+app.include_router(receipts.router)
+app.include_router(rates.router)
+app.include_router(claims.router)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -40,28 +38,3 @@ def index() -> str:
 def health() -> dict:
     cfg = vision.settings()
     return {"status": "ok", "model": cfg["model"], "gemini_key_set": bool(cfg["api_key"])}
-
-
-@app.post("/api/extract")
-async def extract(file: UploadFile = File(...)) -> dict:
-    receipt_id = str(uuid.uuid4())
-    data = await file.read()
-    suffix = Path(file.filename or "receipt.jpg").suffix or ".jpg"
-    (UPLOADS_DIR / f"{receipt_id}{suffix}").write_bytes(data)
-    media_type = mimetypes.guess_type(f"receipt{suffix}")[0] or "image/jpeg"
-    try:
-        extracted = vision.extract_receipt_images([(media_type, data)])
-    except vision.ExtractionError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    return {"receipt_id": receipt_id, "image_url": f"/api/receipts/{receipt_id}/image", **extracted.as_dict()}
-
-
-@app.get("/api/receipts/{receipt_id}/image")
-def receipt_image(receipt_id: str) -> FileResponse:
-    """The stored receipt image. An id that is no UUID finds nothing."""
-    if _RECEIPT_ID.match(receipt_id):
-        matches = sorted(UPLOADS_DIR.glob(f"{receipt_id}.*"))
-        if matches:
-            return FileResponse(matches[0])
-    raise HTTPException(status_code=404, detail="No stored image for this receipt; upload it again.")

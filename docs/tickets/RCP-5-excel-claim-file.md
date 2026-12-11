@@ -1,10 +1,10 @@
 ---
 key: RCP-5
-title: Write the Excel claim file and download the whole claim
+title: Write the Excel claim file and its claim endpoints
 line: feature
-ui: true
-depends_on: [RCP-1, RCP-2, RCP-3, RCP-4]
-files_expected: [app/xlsx_writer.py, app/tests/test_xlsx_writer.py, app/tests/test_receipt_tab.py, app/main.py, app/static/index.html, app/tests/test_claims_api.py]
+ui: false
+depends_on: [RCP-1, RCP-2]
+files_expected: [app/xlsx_writer.py, app/tests/test_xlsx_writer.py, app/tests/test_receipt_tab.py, app/api/claims.py, app/api/receipts.py, app/tests/test_claims_api.py]
 ---
 
 ## Parts
@@ -13,7 +13,7 @@ files_expected: [app/xlsx_writer.py, app/tests/test_xlsx_writer.py, app/tests/te
 |---|---|
 | A | Write the claim to the Expenses sheet |
 | B | Embed receipt images in the Receipt sheet |
-| C | Build and download the claim file |
+| C | Build the claim file through the endpoints |
 
 Build the parts in order. Each part has its own behaviour section and its own acceptance criteria.
 
@@ -23,7 +23,7 @@ The product of the tool is one Excel file in the company's claim template, ready
 
 Finance wants the proof next to the claim. The template's Receipt sheet has a numbered list for it, and cell D6 of the claim already says the receipts are in that tab. Place each receipt's picture beside its number, sized to its cell, so the approver scrolls one sheet and sees receipt No. 7 next to the number 7.
 
-Once every receipt is checked, one click must turn the review into the claim file. Add the endpoint that takes the whole claim and returns the Excel file, the single-receipt variant of it, and the Download action in the page. A request the server cannot honour gets a message that says what to fix.
+Once every receipt is checked, one click must turn the review into the claim file. Add the endpoint that takes the whole claim and returns the Excel file, and the single-receipt variant of it. The request body below is the contract: the page's Download action (RCP-4 part C) sends exactly that, so this ticket and the page tickets run side by side. A request the server cannot honour gets a message that says what to fix.
 
 ## Behaviour to reproduce
 
@@ -220,7 +220,9 @@ def _fit_image_to_cell(img, ws, row, column, margin=0.92):
 
 5. A file that openpyxl cannot load as an image raises its error; part C turns it into a response.
 
-### Part C: Build and download the claim file
+### Part C: Build the claim file through the endpoints
+
+The claim routes go in `app/api/claims.py`, which the skeleton includes with no route yet. The stored image lookup below also changes the image route in `app/api/receipts.py`.
 
 #### Stored image lookup
 Both endpoints find a receipt's stored upload by its `receipt_id`:
@@ -278,30 +280,6 @@ On success:
 #### `POST /api/claim`: one receipt
 Request body: the item fields above plus `employee_name` (required), `office` (required) and `target_currency` (default `SGD`), all at the top level. Checks 4, 5 and 6 apply with the same texts, and a writer failure gives the same 500. The header comes from the claim itself: its month is the receipt's month, and the payout currency is the office's currency. The file name is `<employee_name with hyphens>-<YYYY-MM of the receipt date>-<first 8 characters of receipt_id>.xlsx`. Same content type and download response.
 
-#### Download in the page
-The Download button is enabled by the rule of RCP-3 part B. A click runs these steps:
-
-1. Employee name empty: mark the field `aria-invalid="true"`, focus it, show `Add your name in the header before downloading.` in the error style, and stop. Typing in the field removes the mark.
-2. No claim month: show `Add the receipt dates first: the claim month comes from them.` in the error style, and stop.
-3. Set the button busy (`aria-busy="true"`, disabled, label `Building claim…`) and show `Building the claim file for N receipt(s)…` with the progress indicator.
-4. `POST /api/claims` with:
-
-| Request field | Page value |
-|---|---|
-| `employee_name` | Employee, trimmed |
-| `office` | Office |
-| `claim_month` | the claim month computed by the page |
-| `target_currency` | `SGD` |
-| `payout_currency` | "Reimburse in" |
-| `validated_by` | Validated by, trimmed (an empty string when blank) |
-| `business_director`, `director` | trimmed, `null` when blank |
-| `items[]` | every row in claim order: `receipt_id`, `receipt_date`, `description` (trimmed), `country_of_booking`, `actual_currency` (`RM` as `MYR`), `amount_actual`, `category`, `remarks` (trimmed, `null` when blank) |
-| on every item | `client`, `project`, `project_code`, `chargeable` from the header, trimmed, `null` when blank; `chargeable_other_entity` only when Chargeable? holds the "other entity" option, otherwise `null` |
-
-5. On 200: save the response as a file under the name from `Content-Disposition` (fallback `claim.xlsx`) and show `Downloaded <file name>. The claim stays here if you need to change something and download again.` The rows stay in the table.
-6. On any other status: show `Couldn't build the claim file: <detail>` in the error style (the status text when `detail` is not a string).
-7. In both cases the button leaves the busy state and returns to the label of RCP-3 part B.
-
 ## Acceptance criteria
 
 **Part A: Write the claim to the Expenses sheet**
@@ -319,13 +297,11 @@ The Download button is enabled by the rule of RCP-3 part B. A click runs these s
 8. `_fit_image_to_cell` on a 50 by 50 image, in a sheet with row height 400 and column width 100, leaves the image at 50 by 50.
 9. A 1-item claim has 1 image on the Receipt sheet; `Receipt!A11` still holds 1 and `Receipt!A64` still holds 54; the template file holds no image before and after the run.
 
-**Part C: Build and download the claim file**
+**Part C: Build the claim file through the endpoints**
 
 10. `POST /api/claims` with 3 items whose images are in `app/uploads/` (SGD, category `Coffee`, descriptions `Item 0` to `Item 2`, `claim_month` `2026-09`) returns 200 with the xlsx content type; the returned workbook has `Expenses!A12:A14 == [1, 2, 3]`, `C12:C14 == ["Item 0", "Item 1", "Item 2"]` and 3 images on the Receipt sheet; with `employee_name` `Alex Tan` the `Content-Disposition` names `Alex-Tan-2026-09-3receipts.xlsx`.
 11. Validation: an empty `items` array gives 422; `claim_month` `September` gives 422; an item with `receipt_id` `not-uploaded-1` gives 404 with `not-uploaded-1` in the `detail`; an item with `receipt_id` `*` gives 404 while a file sits in `app/uploads/`; with a stored image, `receipt_date` `not-a-date` gives 422 and category `Not A Real Category` gives 422.
 12. `POST /api/claim` with an unknown `receipt_id` gives 404; with a stored image, office `ID`, date 2026-09-01, SGD 1.0 and category `Coffee` it gives 200 and a workbook with `Expenses!D4 == "September"`, `D3 == "IDR"` and 1 image on the Receipt sheet. `GET /api/receipts/<id>/image` gives 404 for the ids `*`, `a[b]` and a string of 65 letters.
-13. In the page, with two checked receipts dated 2026-10-05 (MYR 55.00 and IDR 44,000), office `ID` and an empty Employee field, a click on Download shows `Add your name in the header before downloading.` and sends no request. With `Alex Tan` typed, a click downloads `Alex-Tan-2026-10-2receipts.xlsx` and the status line reads `Downloaded Alex-Tan-2026-10-2receipts.xlsx. The claim stays here if you need to change something and download again.`
-14. The file of criterion 13, opened in a spreadsheet program, shows `Expenses!G66` as 20.40, equal to `TOTAL SGD` on the slip, and `Expenses_for_Glints!H66` as 290,865.30; its `D3` is `IDR` and `D4` is `October`.
 
 ## Out of scope
 
@@ -333,6 +309,6 @@ The Download button is enabled by the rule of RCP-3 part B. A click runs these s
 - A manual rate for INR: a claim with an INR receipt fails with `bi_rates.UnsupportedCurrency`, and the page blocks such a claim earlier (RCP-4 part A).
 - Rendering a PDF to the stored PNG (RCP-1 part C).
 - Resizing rows to the picture, image compression and more than one image per receipt.
-- The rule that enables the Download button (RCP-3 part B, RCP-4 part A).
+- The rule that enables the Download button (RCP-3 part B, RCP-4 part A), and the Download action in the page (RCP-4 part C).
 - Keeping a claim between page loads, and removing old files from `app/uploads/` and `app/outputs/`.
 - Sending the claim to any HR or finance system.

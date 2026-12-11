@@ -4,7 +4,7 @@ title: Fetch Bank Indonesia rates and convert every receipt to SGD
 line: feature
 ui: false
 depends_on: []
-files_expected: [app/bi_rates.py, app/.bi_daily_cache.json, app/main.py, app/requirements.txt, app/tests/conftest.py, app/tests/test_bi_rates.py, app/tests/test_rates_api.py, app/convert.py, app/tests/test_convert.py]
+files_expected: [app/bi_rates.py, app/.bi_daily_cache.json, app/api/rates.py, app/tests/conftest.py, app/tests/test_bi_rates.py, app/tests/test_rates_api.py, app/convert.py, app/tests/test_convert.py]
 ---
 
 ## Parts
@@ -21,6 +21,8 @@ Build the parts in order. Each part has its own behaviour section and its own ac
 Every claim amount converts at a published rate that an auditor can look up: Bank Indonesia's Kurs Transaksi, Sell column. Build the module that returns the daily Sell series for a currency and month, caches it, and serves the month's rate to the page. Bank Indonesia quotes no INR, and the module must say so clearly so the page can flag such a receipt.
 
 A claim covers one month and uses one rate per currency, so every receipt converts the same way and the total can be re-checked by hand. Build the conversion rules: which month a set of receipts belongs to, the rate of that month, the cross-rate through IDR into SGD, and the same amount in the currency the employee is reimbursed in.
+
+The rate route goes in `app/api/rates.py`, which the skeleton includes with no route yet.
 
 ## Behaviour to reproduce
 
@@ -187,7 +189,7 @@ def claim_month(dates: list[str | None]) -> str   # "YYYY-MM", or "" when no dat
 - A tie goes to the later month.
 - The claim month fills the form's Month cell, and every receipt converts at that month's rates, whatever its own date. A receipt dated 2 October on a September claim converts at September's rates.
 
-The page applies the same rule in JavaScript on every render (RCP-3 part B) and sends the result as `claim_month` when the file is built (RCP-5 part C). `claim_month` in Python is the reference for the rule and its tests.
+The page applies the same rule in JavaScript on every render (RCP-3 part B) and sends the result as `claim_month` when the file is built (RCP-4 part C). `claim_month` in Python is the reference for the rule and its tests.
 
 #### Rate of the month
 The rate of a currency for the claim month is `bi_rates.monthly_sell_rate(code, year, month)`: the highest daily Sell rate Bank Indonesia published in that month, in IDR per 1 unit (part A).

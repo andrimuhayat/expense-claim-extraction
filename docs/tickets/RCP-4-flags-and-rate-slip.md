@@ -1,9 +1,9 @@
 ---
 key: RCP-4
-title: Flag receipts that need a look and print the rate slip
+title: Flag receipts that need a look, print the rate slip and download the claim
 line: feature
 ui: true
-depends_on: [RCP-2, RCP-3]
+depends_on: [RCP-2, RCP-3, RCP-5]
 files_expected: [app/static/index.html]
 ---
 
@@ -13,6 +13,7 @@ files_expected: [app/static/index.html]
 |---|---|
 | A | Flag receipts that need a look |
 | B | Print the claim on the rate slip |
+| C | Download the whole claim |
 
 Build the parts in order. Each part has its own behaviour section and its own acceptance criteria. The header form and the review table come from RCP-3.
 
@@ -21,6 +22,8 @@ Build the parts in order. Each part has its own behaviour section and its own ac
 The reviewer's time should go to the receipts that have a problem. Mark each such row, say what is wrong in a few words, and collect those rows in the "Needs a look" group above the rest. A row with a blocking problem cannot be accepted, so a claim file never carries a missing amount, a missing rate or an unnoticed duplicate.
 
 The employee and the approver both ask the same question about a claim: which rate produced this total. Show the answer beside the table as a slip that reads like a till receipt: one line per receipt, the Bank Indonesia rate of each currency for the claim month, the total in SGD, and the same total in the currency the employee is paid back in. The total on the slip must equal the total in the downloaded file.
+
+Once every receipt is checked, one click must turn the review into the claim file: the Download action sends the whole claim to the claim endpoint of RCP-5 and saves the file it returns.
 
 ## Behaviour to reproduce
 
@@ -178,6 +181,33 @@ Note text, first match wins:
 |---|---|
 | accept button | `<button text>, No. N` |
 
+### Part C: Download the whole claim
+
+The page sends the whole claim to `POST /api/claims` (RCP-5 part C) with the request body that ticket defines.
+
+The Download button is enabled by the rule of RCP-3 part B. A click runs these steps:
+
+1. Employee name empty: mark the field `aria-invalid="true"`, focus it, show `Add your name in the header before downloading.` in the error style, and stop. Typing in the field removes the mark.
+2. No claim month: show `Add the receipt dates first: the claim month comes from them.` in the error style, and stop.
+3. Set the button busy (`aria-busy="true"`, disabled, label `Building claim…`) and show `Building the claim file for N receipt(s)…` with the progress indicator.
+4. `POST /api/claims` with:
+
+| Request field | Page value |
+|---|---|
+| `employee_name` | Employee, trimmed |
+| `office` | Office |
+| `claim_month` | the claim month computed by the page |
+| `target_currency` | `SGD` |
+| `payout_currency` | "Reimburse in" |
+| `validated_by` | Validated by, trimmed (an empty string when blank) |
+| `business_director`, `director` | trimmed, `null` when blank |
+| `items[]` | every row in claim order: `receipt_id`, `receipt_date`, `description` (trimmed), `country_of_booking`, `actual_currency` (`RM` as `MYR`), `amount_actual`, `category`, `remarks` (trimmed, `null` when blank) |
+| on every item | `client`, `project`, `project_code`, `chargeable` from the header, trimmed, `null` when blank; `chargeable_other_entity` only when Chargeable? holds the "other entity" option, otherwise `null` |
+
+5. On 200: save the response as a file under the name from `Content-Disposition` (fallback `claim.xlsx`) and show `Downloaded <file name>. The claim stays here if you need to change something and download again.` The rows stay in the table.
+6. On any other status: show `Couldn't build the claim file: <detail>` in the error style (the status text when `detail` is not a string).
+7. In both cases the button leaves the busy state and returns to the label of RCP-3 part B.
+
 ## Acceptance criteria
 
 **Part A: Flag receipts that need a look**
@@ -196,6 +226,11 @@ Note text, first match wins:
 9. Adding an INR receipt shows a red line value `no rate` with `No Bank Indonesia rate. Remove it or convert by hand.`, an `INR Oct 2026` row with the server's message and no `Try again`, and the note `Excludes 1 receipt without a Bank Indonesia rate.`; the total stays `20.40`.
 10. With the employee `Alex Tan` and office `SG`, the heading reads `CLAIM · OCT 2026` and `ALEX TAN · SG OFFICE`. The table section's header shows the same `TOTAL SGD 20.40` as the slip.
 
+**Part C: Download the whole claim**
+
+11. In the page, with two checked receipts dated 2026-10-05 (MYR 55.00 and IDR 44,000), office `ID` and an empty Employee field, a click on Download shows `Add your name in the header before downloading.` and sends no request. With `Alex Tan` typed, a click downloads `Alex-Tan-2026-10-2receipts.xlsx` and the status line reads `Downloaded Alex-Tan-2026-10-2receipts.xlsx. The claim stays here if you need to change something and download again.`
+12. The file of criterion 11, opened in a spreadsheet program, shows `Expenses!G66` as 20.40, equal to `TOTAL SGD` on the slip, and `Expenses_for_Glints!H66` as 290,865.30; its `D3` is `IDR` and `D4` is `October`.
+
 ## Out of scope
 
 - The header form, the reading queue, the review table and its columns (RCP-3).
@@ -203,5 +238,5 @@ Note text, first match wins:
 - The red and ink styles of the flag line and invalid fields (RCP-6).
 - Reading the rates and the `/api/rates` endpoint (RCP-2 part A).
 - The conversion rule (RCP-2 part B) and the table's "In SGD" column (RCP-3 part B).
-- The rate table inside the Excel file (RCP-5 part A).
+- The rate table inside the Excel file (RCP-5 part A), building the file and the `/api/claims` endpoint (RCP-5).
 - The slip's paper look, the torn foot, the red total, the sticky position and the line animation (RCP-6).
