@@ -126,7 +126,7 @@ A new row starts unchecked. Before the first receipt, an empty state shows the h
 | Column | Cell | Rules |
 |---|---|---|
 | No. | text | position in the claim, two digits (`01`, `02`); renumbered after a removal |
-| Photo | thumbnail button | opens and closes the detail row; `aria-expanded` follows |
+| Photo | thumbnail button | opens and closes the detail row; `aria-expanded` follows; tooltip (`title`) `Photo, description and remarks` |
 | Date | `input type="date"` | the receipt date |
 | Country | select | `Not set` (empty value), then the 15 countries of `/api/countries` |
 | Category | select | `Pick a category` (empty value), then the 29 categories of `/api/categories`; the flag line sits under it (RCP-4 part A) |
@@ -187,7 +187,7 @@ The table has two groups. The group headers are `Needs a look · N` with the hin
 - Editing a row never unchecks it.
 
 #### Removing a receipt
-Each row has a remove button (label `Remove No. N, <name>`). Removal renumbers the later rows. The status line reads `Removed No. N, <name>.`, plus ` Later receipts moved up.` when rows followed it, with an `Undo` button. Undo puts the last removed receipt back at its position and the status reads `Restored No. N, <name>.` One removal can be undone. `<name>` is the vendor, else the description, else the file name.
+Each row has a remove button (label `Remove No. N, <name>`, tooltip `Remove`). Removal renumbers the later rows. The status line reads `Removed No. N, <name>.`, plus ` Later receipts moved up.` when rows followed it, with an `Undo` button. Undo puts the last removed receipt back at its position and the status reads `Restored No. N, <name>.` One removal can be undone. `<name>` is the vendor, else the description, else the file name.
 
 #### Download button state
 A row is done when it is checked, converted and free of the problems RCP-4 part A defines. `open` is the number of rows that are still to do.
