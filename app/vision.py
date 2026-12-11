@@ -1,7 +1,7 @@
 """Receipt field extraction with Gemini.
 
 Calls Gemini through its OpenAI-compatible chat completions endpoint with the
-API key from app/.env. Only the receipt image and the prompt are sent.
+API key from app/.env. Only the receipt images and the prompt are sent.
 """
 from __future__ import annotations
 
@@ -9,45 +9,75 @@ import base64
 import json
 import os
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
 
+from lists import CATEGORIES, COUNTRIES_OF_BOOKING, description_for
+
 load_dotenv(Path(__file__).parent / ".env")
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 DEFAULT_MODEL = "gemini-3.5-flash"
+MISSING_KEY = "GEMINI_API_KEY is not set. Add it to app/.env."
 
 _PROMPT = (
-    "You read one receipt image. Reply with strict JSON only, no markdown fences, "
-    "with these keys: "
-    '{"vendor": string, "date": "YYYY-MM-DD", "amount": number, '
-    '"currency": "3-letter code", "remarks": string}. '
-    "amount is the total paid. remarks is one short phrase (under 80 characters) "
-    "that says what the expense was. Use null for a field the receipt does not show. "
+    "You read one receipt. Reply with strict JSON only, no markdown fences, with these keys: "
+    '{"vendor": string, "date": "YYYY-MM-DD", "amount": number, "currency": "3-letter code", '
+    '"category": string, "country_of_booking": string, "remarks": string}. '
+    "amount is the total paid. "
+    f"category is exactly one value from this list, the single closest one: {CATEGORIES!r}. "
+    "Never invent a new category. Always fill category, even when other fields are unreadable. "
+    "Restaurant meals and food delivery orders are always the category `Meal`. "
+    "For a hotel stay, date is the check-in date; when the receipt shows no stay dates, "
+    "use the payment or booking date. "
+    "country_of_booking is the receipt's country: the country of the vendor or venue the receipt "
+    "comes from (its address or where it operates), never the payer's country or the country of "
+    f"the payment currency. It is one value from this list: {COUNTRIES_OF_BOOKING!r}, "
+    "or null when none fits. "
+    "Use null for any field you cannot read, except category. "
+    "remarks is one short natural phrase under 80 characters that says what the expense was and "
+    "names the vendor, for example `KLIA Ekspres train, KL Sentral to KLIA T1` or "
+    "`Lunch at O'Briens, KLIA airport`. Leave out the payment method, card details, tax, VAT, "
+    "service charges, totals, and receipt, booking or order numbers. "
     "State only what the receipt shows."
 )
 
-_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_REMARK_NOISE = re.compile(
+    r"\b(card|visa|master ?card|amex|debit|credit|ending|paid|payment|cash|qris|gopay|ovo|grabpay|"
+    r"virtual account|tax|vat|ppn|gst|sst|service (fee|charge)|incl|receipt|ref|reference|"
+    r"booking (no|number|code|ref)|order (id|no|number)|invoice|transaction)\b|#|\d{6,}",
+    re.IGNORECASE,
+)
+_REMARK_SPLIT = re.compile(r";|,(?!\d)")  # "Rp50,000" stays whole
+_WORD = re.compile(r"[\w']+")
 
 
 class ExtractionError(RuntimeError):
     """The receipt could not be read. The message is shown to the user."""
 
 
+class InvalidCategory(ExtractionError):
+    """The model returned a category outside the template's list."""
+
+
 @dataclass
 class ExtractedReceipt:
     vendor: str | None
     date: str | None
-    amount: float | None
+    amount: float | str | None
     currency: str | None
-    remarks: str | None
+    category: str | None = None
+    description: str | None = None
+    country_of_booking: str | None = None
+    remarks: str | None = None
+    raw_response: str | None = None
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        """The fields the extract endpoint returns; the raw reply stays on the server."""
+        return {f.name: getattr(self, f.name) for f in fields(self) if f.name != "raw_response"}
 
 
 def settings() -> dict:
@@ -63,18 +93,21 @@ def extract_receipt_images(images: list[tuple[str, bytes]], timeout: int = 60) -
     """Sends one receipt as one or more (media_type, bytes) images."""
     cfg = settings()
     if not cfg["api_key"]:
-        raise ExtractionError("GEMINI_API_KEY is empty. Put the key in app/.env and restart the app.")
+        raise ExtractionError(MISSING_KEY)
     if not images:
         raise ExtractionError("No receipt image to read.")
-    content = [{"type": "text", "text": _PROMPT}] + [
+    prompt = _PROMPT
+    if len(images) > 1:
+        prompt += f" The {len(images)} images are consecutive pages of this one receipt."
+    content = [{"type": "text", "text": prompt}] + [
         {"type": "image_url",
          "image_url": {"url": f"data:{media_type};base64,{base64.b64encode(data).decode()}"}}
         for media_type, data in images
     ]
     payload = {
         "model": cfg["model"],
-        "messages": [{"role": "user", "content": content}],
         "response_format": {"type": "json_object"},
+        "messages": [{"role": "user", "content": content}],
     }
     try:
         response = requests.post(
@@ -83,15 +116,23 @@ def extract_receipt_images(images: list[tuple[str, bytes]], timeout: int = 60) -
             json=payload,
             timeout=timeout,
         )
+    except requests.ConnectionError as exc:
+        raise ExtractionError(
+            f"Can't reach Gemini at {cfg['base_url']}. Check the network connection and press Retry.") from exc
     except requests.RequestException as exc:
-        raise ExtractionError(f"Can't reach Gemini at {cfg['base_url']}: {type(exc).__name__}.") from exc
+        raise ExtractionError(_could_not_read(str(exc) or type(exc).__name__, cfg["api_key"])) from exc
     if response.status_code != 200:
-        raise ExtractionError(f"Gemini answered {response.status_code}: {_error_text(response)}")
+        raise ExtractionError(_could_not_read(f"{response.status_code}: {_error_text(response)}", cfg["api_key"]))
     try:
         text = response.json()["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise ExtractionError("Gemini sent an answer without content.") from exc
+        raise ExtractionError(_could_not_read("the answer had no content.", cfg["api_key"])) from exc
     return parse_extraction_response(text)
+
+
+def _could_not_read(error: str, api_key: str) -> str:
+    """The user-facing text for a failed request. The key never appears in it."""
+    return f"Gemini could not read the receipt: {error}".replace(api_key, "***")
 
 
 def _error_text(response: requests.Response) -> str:
@@ -108,42 +149,75 @@ def _error_text(response: requests.Response) -> str:
 
 
 def parse_extraction_response(content: str) -> ExtractedReceipt:
-    """Pure parsing step: unit-tested without a network call."""
-    text = _FENCE.sub("", (content or "").strip()).strip()
+    """Pure parsing step: unit-tested without a network call.
+
+    Valid JSON that is no object, or an object without a category key, is not caught here.
+    """
+    text = (content or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+        if text[:4].lower() == "json":
+            text = text[4:].strip()
     try:
         data = json.loads(text)
     except ValueError as exc:
-        raise ExtractionError("Gemini's answer was not JSON.") from exc
-    if not isinstance(data, dict):
-        raise ExtractionError("Gemini's answer was not a JSON object.")
+        raise ExtractionError(f"Model response was not valid JSON: {content!r}") from exc
 
-    amount = data.get("amount")
-    if isinstance(amount, str):
-        try:
-            amount = float(amount.replace(",", ""))
-        except ValueError:
-            amount = None
-    elif isinstance(amount, bool) or not isinstance(amount, (int, float)):
-        amount = None
+    category = _match(data["category"], CATEGORIES)
+    if category is None:
+        raise InvalidCategory(
+            f"Model returned category '{data['category']}', which is not one of the template's fixed values: "
+            f"{CATEGORIES}")
 
-    date = data.get("date")
-    if not (isinstance(date, str) and _DATE.match(date)):
-        date = None
-
-    currency = data.get("currency")
-    currency = currency.strip().upper() if isinstance(currency, str) and currency.strip() else None
-
+    vendor = _text(data.get("vendor"))
     return ExtractedReceipt(
-        vendor=_text(data.get("vendor")),
-        date=date,
-        amount=float(amount) if amount is not None else None,
-        currency=currency,
-        remarks=_text(data.get("remarks")),
+        vendor=vendor,
+        date=data.get("date"),
+        amount=data.get("amount"),
+        currency=data.get("currency"),
+        category=category,
+        description=description_for(category),
+        country_of_booking=_match(data.get("country_of_booking"), COUNTRIES_OF_BOOKING),
+        remarks=_remarks(vendor, data.get("remarks")),
+        raw_response=content,
     )
 
 
-def _text(value) -> str | None:
-    if not isinstance(value, str):
+def _match(value, allowed: list[str]) -> str | None:
+    """The allowed value equal to value, ignoring case and outer spaces, in the list's spelling."""
+    if value is None:
         return None
-    value = value.strip()
+    wanted = str(value).strip().lower()
+    return next((item for item in allowed if item.lower() == wanted), None)
+
+
+def _text(value) -> str | None:
+    if value is None:
+        return None
+    value = str(value).strip()
     return value or None
+
+
+def _remarks(vendor: str | None, value) -> str | None:
+    """Drops payment, tax and reference noise, then makes sure the vendor is named."""
+    text = str(value) if value is not None else ""
+    parts = [p.strip() for p in _REMARK_SPLIT.split(text) if p.strip()]
+    kept = [p for p in parts if not _REMARK_NOISE.search(p)]
+    remarks = ", ".join(kept) if kept else text.strip()
+
+    if not remarks:
+        return vendor
+    if not vendor:
+        return remarks
+    if _first_word(vendor) in _fold(remarks):
+        return remarks
+    return f"{vendor}: {remarks}"
+
+
+def _fold(text: str) -> str:
+    return text.lower().replace("’", "'")
+
+
+def _first_word(vendor: str) -> str:
+    folded = _fold(vendor)
+    return next((word for word in _WORD.findall(folded) if len(word) >= 3), folded[:8])
