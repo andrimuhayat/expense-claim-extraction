@@ -413,7 +413,8 @@ def test_accept_focuses_heading_while_rows_unchecked(claim_page):
     cp = claim_page(extract=lambda i: (200, SHOP if i == 0 else {**SHOP, "currency": "USD"}))
     p = cp.page
     cp.add_receipts(2)
-    expect(p.locator("#sheet td.sgd")).to_have_text(["3.94", "no rate"])
+    # RCP-4 ticket lines 39 and 68: the USD row's rate flag blocks, so it sits first, under "Needs a look".
+    expect(p.locator("#sheet td.sgd")).to_have_text(["no rate", "3.94"])
     p.click("#acceptAllBtn")
     assert p.evaluate("document.activeElement === document.querySelector('#sheet h2')")
     assert p.get_attribute("#sheet h2", "tabindex") == "-1"

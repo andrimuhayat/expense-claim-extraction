@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from playwright.sync_api import Page, Route, sync_playwright
 
+import bi_rates
 import main
 
 SHOP = {"vendor": "Shop", "date": "2026-10-05", "amount": 12.5, "currency": "MYR", "category": "Meal",
@@ -62,6 +63,7 @@ class ClaimPage:
     held_lists: list[tuple[Route, str]] = field(default_factory=list)
     rates: dict = field(default_factory=dict)
     served: dict = field(default_factory=dict)
+    client: TestClient | None = None
 
     def choose(self, *files) -> None:
         self.page.set_input_files("#fileInput", list(files))
@@ -75,6 +77,10 @@ class ClaimPage:
         _json(self.held_extracts[i], status, body)
 
     def answer_rate(self, route: Route, key) -> None:
+        if key[0] not in bi_rates.SUPPORTED_CURRENCIES:
+            # The real app answers an unsupported currency (INR) with 422 before any network call.
+            response = self.client.get("/api/rates?" + urlparse(route.request.url).query)
+            return _json(route, response.status_code, response.json())
         if key in self.rates:
             _json(route, 200, {"currency": key[0], "year": key[1], "month": key[2], "sell_rate_idr": self.rates[key]})
         else:
@@ -103,7 +109,7 @@ def claim_page(browser):
         context = browser.new_context()
         context.set_default_timeout(5000)
         contexts.append(context)
-        cp = ClaimPage(page=context.new_page(), rates=dict(rates), served=served)
+        cp = ClaimPage(page=context.new_page(), rates=dict(rates), served=served, client=client)
 
         def handle(route: Route) -> None:
             url = urlparse(route.request.url)

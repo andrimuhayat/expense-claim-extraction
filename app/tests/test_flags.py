@@ -122,3 +122,34 @@ def test_row_moves_only_after_focus_leaves(claim_page):
     expect(p.locator("tbody.clean tr.receipt")).to_have_count(1)
     p.locator("#employee_name").focus()
     expect(p.locator("tbody.needs tr.receipt")).to_have_count(1)
+
+
+INR_DETAIL = "Bank Indonesia Kurs Transaksi does not quote 'INR'; enter its rate manually."
+
+
+def test_inr_receipt_blocks_until_removed(claim_page):
+    cp = claim_page(extract=lambda i: (200, SHOP if i == 0 else
+                                       {**SHOP, "vendor": "Taxi Co", "currency": "INR", "amount": 500}))
+    p = cp.page
+    cp.add_receipts(2)
+    needs = p.locator("tbody.needs tr.receipt")
+    expect(needs.locator("td.sgd")).to_have_text("no rate")
+    expect(needs.locator("p.flags")).to_have_text("No Bank Indonesia rate for INR")
+    expect(needs.locator("input.currency")).to_have_attribute("aria-invalid", "true")
+    expect(p.get_by_role("button", name="Accept, No. 2")).to_be_disabled()
+    expect(p.locator("#downloadBtn")).to_be_disabled()
+    entry = p.evaluate("claim.rates.get('INR:2026-10')")
+    assert (entry["httpStatus"], entry["detail"]) == (422, INR_DETAIL)
+    p.click("#acceptAllBtn")
+    p.get_by_role("button", name="Remove No. 2, Taxi Co").click()
+    expect(p.locator("#downloadBtn")).to_be_enabled()
+    expect(p.locator("#downloadLabel")).to_have_text("Download · 1 receipt")
+
+
+def test_failed_sgd_rate_names_sgd(claim_page):
+    cp = claim_page(rates={("MYR", 2026, 10): 4488.46})
+    p = cp.page
+    cp.add_receipts(1)
+    expect(p.locator("#sheet tr.receipt p.flags")).to_have_text("No Bank Indonesia rate for SGD")
+    entry = p.evaluate("claim.rates.get('SGD:2026-10')")
+    assert (entry["httpStatus"], entry["detail"]) == (502, "no rate")

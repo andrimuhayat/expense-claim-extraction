@@ -262,10 +262,13 @@ function ensureRate(currency, month) {
   if (currency === 'IDR' || claim.rates.has(key)) return;
   claim.rates.set(key, { status: 'pending' });
   const query = new URLSearchParams({ currency, year: month.slice(0, 4), month: String(Number(month.slice(5, 7))) });
+  const failed = (httpStatus, data) => ({ status: 'error', httpStatus, detail: data.detail || 'Could not read the rate.' });
   fetch('/api/rates?' + query)
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-    .then((data) => claim.rates.set(key, { status: 'ok', rate: Number(data.sell_rate_idr) }))
-    .catch(() => claim.rates.set(key, { status: 'error' }))
+    .then(async (r) => {
+      const data = await r.json().catch(() => ({}));
+      claim.rates.set(key, r.ok ? { status: 'ok', rate: Number(data.sell_rate_idr), days: data.days ?? null } : failed(r.status, data));
+    })
+    .catch(() => claim.rates.set(key, failed(0, {})))
     .then(render);
 }
 
@@ -472,6 +475,10 @@ function rowFlags(row) {
   if (!/^[A-Z]{3}$/.test(normalizeCurrency(row.currency))) block('currency', 'Currency missing');
   if (row.amount == null || row.amount <= 0) block('amount', 'Amount missing');
   if (!String(row.description || '').trim()) block('desc', 'Description missing: open the photo');
+  if (claim.month && sgdCell(row, claim.month, claim.rates).state === 'error') {
+    const own = (claim.rates.get(row.currency + ':' + claim.month) || {}).status === 'error';
+    block('rate', 'No Bank Indonesia rate for ' + (own ? row.currency : 'SGD'));
+  }
   if (!row.country) flags.push({ rule: 'country', kind: 'look', text: 'Country not set' });
   return flags;
 }
