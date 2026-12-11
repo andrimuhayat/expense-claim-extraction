@@ -89,6 +89,7 @@
       <label>Director <input id="director" type="text" autocomplete="off"></label>
     </div>
   </details>
+  <div id="work">
   <label class="drop" id="drop">
     <input type="file" id="fileInput" accept="image/*,.pdf" multiple>
     <strong>Add receipts</strong>
@@ -103,6 +104,7 @@
   </div>
   <section id="sheet" hidden>
     <h2 tabindex="-1">Receipts</h2>
+    <span id="sheetTotal"></span>
     <p id="sheetMeta"></p>
     <button type="button" id="acceptAllBtn" hidden></button>
     <table>
@@ -113,6 +115,16 @@
       <tbody id="cleanRows" class="clean"></tbody>
     </table>
   </section>
+  </div>
+  <aside id="slip" aria-labelledby="slipMonth">
+    <h2 id="slipMonth">CLAIM</h2>
+    <p id="slipWho"></p>
+    <ol id="lines"></ol>
+    <p id="linesEmpty">No receipts yet. Each one prints here with its converted amount once it is read.</p>
+    <p><span id="totalCur">TOTAL SGD</span> <span id="total">0.00</span></p>
+    <p id="payTotal" hidden><span id="payLabel"></span> <span id="payValue"></span></p>
+    <p id="totalNote"></p>
+  </aside>
 </main>
 <script>
 const OFFICE_CURRENCY = { ID: 'IDR', MY: 'MYR', SG: 'SGD' };
@@ -133,7 +145,9 @@ function syncPayout() {
   $('payout_currency').value = officeCurrency($('office').value, (claim.lists && claim.lists.office_currency) || {});
 }
 syncPayout();
-$('office').addEventListener('change', syncPayout);
+$('office').addEventListener('change', () => { syncPayout(); render(); });
+$('payout_currency').addEventListener('change', () => render());
+$('employee_name').addEventListener('input', () => render());
 
 function setStatus(text, options = {}) {
   const line = $('status');
@@ -820,6 +834,71 @@ function render() {
   $('downloadLabel').textContent = download.label;
   $('sheetMeta').textContent = sheetMetaText(claim.rows, month);
   renderStatus(cells);
+  renderSlip(cells, month);
+}
+
+function slipAmount(amount, currency) {
+  const digits = WHOLE_CURRENCIES.includes(currency) ? 0 : 2;
+  return amount.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+function slipHeading(month, name, office) {
+  return {
+    month: month ? 'CLAIM · ' + monthName(month).toUpperCase() + ' ' + month.slice(0, 4) : 'CLAIM',
+    who: (name.trim() || 'Employee').toUpperCase() + ' · ' + office + ' OFFICE',
+  };
+}
+
+function slipNoteText({ receipts, error, incomplete, pending, open }) {
+  if (error) return { text: 'Excludes ' + plural(error, 'receipt') + ' without a Bank Indonesia rate.', error: true };
+  if (incomplete) return { text: 'Excludes ' + plural(incomplete, 'receipt') + ' missing a date, currency or amount.', error: true };
+  if (pending) return { text: 'Waiting for ' + plural(pending, 'conversion') + '.', error: false };
+  if (!receipts) return { text: '', error: false };
+  return { text: plural(receipts, 'receipt') + ' · ' + (open ? open + ' still to check' : 'all checked · ready to download'), error: false };
+}
+
+function span(className, text) {
+  const el = document.createElement('span');
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+const LINE_VALUE = { pending: 'rate…', error: 'no rate', incomplete: '–' };
+
+function slipLine(row, cell, i) {
+  const li = document.createElement('li');
+  li.dataset.state = cell.state;
+  const code = normalizeCurrency(row.currency);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(row.date) ? row.date.slice(8, 10) + '.' + row.date.slice(5, 7) : 'no date';
+  li.append(span('no', String(i + 1).padStart(2, '0')));
+  if (!row.isPdfDoc) {
+    const img = document.createElement('img');
+    img.src = row.picture;
+    img.alt = '';
+    li.append(img);
+  }
+  li.append(span('desc', receiptName(row)), span('sub', date + ' · ' + (row.category || 'no category')),
+    span('value', cell.state === 'ok' ? cell.text : LINE_VALUE[cell.state]),
+    span('orig', !/^[A-Z]{3}$/.test(code) ? '???' : row.amount == null ? '–' : code + ' ' + slipAmount(row.amount, code)));
+  if (cell.state === 'error') li.append(span('reason', 'No Bank Indonesia rate. Remove it or convert by hand.'));
+  return li;
+}
+
+function renderSlip(cells, month) {
+  const heading = slipHeading(month, $('employee_name').value, $('office').value);
+  $('slipMonth').textContent = heading.month;
+  $('slipWho').textContent = heading.who;
+  $('lines').replaceChildren(...claim.rows.map((row, i) => slipLine(row, cells[i], i)));
+  $('linesEmpty').hidden = claim.rows.length > 0;
+  claim.total = cells.reduce((sum, cell) => sum + (cell.state === 'ok' ? cell.value : 0), 0);
+  $('total').textContent = SGD_FORMAT.format(claim.total);
+  $('sheetTotal').textContent = 'TOTAL SGD ' + SGD_FORMAT.format(claim.total);
+  const count = (state) => cells.filter((cell) => cell.state === state).length;
+  const note = slipNoteText({ receipts: claim.rows.length, error: count('error'), incomplete: count('incomplete'),
+    pending: count('pending'), open: claim.rows.filter((row, i) => !isDone(row, cells[i])).length });
+  $('totalNote').textContent = note.text;
+  $('totalNote').className = note.error ? 'error' : '';
 }
 
 const drop = $('drop');
@@ -844,6 +923,7 @@ fetch('/api/health').then((r) => r.json()).then((h) => {
   pill.textContent = 'App not reachable';
   pill.className = 'pill bad';
 });
+render();
 </script>
 </body>
 </html>
