@@ -51,3 +51,29 @@ def test_description_for_groups_transport_and_meals():
     assert lists.description_for("Hotel") == "Hotel"
     assert lists.description_for("Software") == "Software"
     assert lists.description_for("Stationery") == "Stationery"
+
+
+def test_template_lists_read_clients_and_projects_from_the_sheet():
+    first_client = _template_values("Lists", "D2:D2")[0]
+    first_project = _template_values("Lists", "E2:E2")[0]
+    found = lists.template_lists()
+    assert str(first_client).strip() in found.clients
+    assert str(first_project).strip() in found.projects
+    assert len(set(found.clients)) == len(found.clients)
+    assert len(set(found.projects)) == len(found.projects)
+
+
+def test_validated_by_is_empty_when_c68_is_empty():
+    assert lists.template_lists().validated_by == ""
+
+
+def test_template_is_read_once_and_never_changed():
+    import hashlib
+
+    def digest():
+        return hashlib.sha256(lists.TEMPLATE_PATH.read_bytes()).hexdigest()
+
+    before = digest()
+    lists.template_lists.cache_clear()
+    assert lists.template_lists() is lists.template_lists()
+    assert digest() == before
