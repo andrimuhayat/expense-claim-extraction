@@ -48,6 +48,10 @@
   td input.currency { width:4em; text-transform:uppercase; }
   td input.amount { width:7em; text-align:right; }
   button.photo { padding:0; border:0; background:none; cursor:pointer; }
+  tr.detail td { background:var(--fill); }
+  tr.detail img, tr.detail object { width:auto; height:auto; max-width:320px; max-height:320px; display:block; }
+  .detail-fields { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:flex-end; margin-top:8px; }
+  .detail-fields label { display:flex; flex-direction:column; font-size:13px; color:var(--muted); }
 </style>
 </head>
 <body>
@@ -387,6 +391,66 @@ function queueItem(entry) {
   return entry.li;
 }
 
+function nextDescription(current, oldCategory, newCategory, descriptions) {
+  return !current || current === descriptions[oldCategory] ? descriptions[newCategory] || '' : current;
+}
+
+function receiptName(row) {
+  return row.vendor || row.description || row.fileName;
+}
+
+function toggleDetail(rowId) {
+  const row = claim.rows.find((r) => r.id === rowId);
+  row.open = !row.open;
+  render();
+}
+
+function labelled(text, field) {
+  const label = document.createElement('label');
+  label.append(text, ' ', field);
+  return label;
+}
+
+function buildDetail(row, el) {
+  el.detail = document.createElement('tr');
+  el.detail.className = 'detail';
+  const td = document.createElement('td');
+  td.colSpan = 9;
+  const name = receiptName(row);
+  let preview;
+  if (row.isPdfDoc) {
+    preview = document.createElement('object');
+    preview.type = 'application/pdf';
+    preview.data = row.picture;
+    preview.setAttribute('aria-label', 'Receipt ' + name);
+  } else {
+    preview = document.createElement('img');
+    preview.src = row.picture;
+    preview.alt = 'Receipt photo: ' + name;
+  }
+  const full = document.createElement('a');
+  full.href = row.picture;
+  full.target = '_blank';
+  full.rel = 'noopener';
+  full.textContent = 'Open full size';
+  el.desc = document.createElement('input');
+  el.desc.type = 'text';
+  el.desc.value = row.description;
+  el.desc.addEventListener('input', () => { row.description = el.desc.value; row.touched = true; render(); });
+  const remarks = document.createElement('textarea');
+  remarks.rows = 3;
+  remarks.value = row.remarks;
+  remarks.addEventListener('input', () => { row.remarks = remarks.value; row.touched = true; render(); });
+  const file = document.createElement('p');
+  file.textContent = 'File: ' + row.fileName;
+  const close = button('Close', () => { row.open = false; render(); el.photo.focus(); });
+  const fields = document.createElement('div');
+  fields.className = 'detail-fields';
+  fields.append(labelled('Claim description', el.desc), labelled('Remarks', remarks), file, close);
+  td.append(preview, full, fields);
+  el.detail.append(td);
+}
+
 function cellWith(...children) {
   const td = document.createElement('td');
   td.append(...children);
@@ -408,6 +472,7 @@ function buildRow(row) {
   el.photo.type = 'button';
   el.photo.className = 'photo';
   el.photo.setAttribute('aria-expanded', 'false');
+  el.photo.addEventListener('click', () => toggleDetail(row.id));
   if (row.isPdfDoc) {
     el.photo.textContent = 'PDF';
   } else {
@@ -422,7 +487,11 @@ function buildRow(row) {
   el.country = control('select', 'country', row, (s) => { row.country = s.value; });
   fillSelect(el.country, claim.countries || [], 'Not set');
   el.country.value = row.country;
-  el.category = control('select', 'category', row, (s) => { row.category = s.value; });
+  el.category = control('select', 'category', row, (s) => {
+    row.description = nextDescription(row.description, row.category, s.value, claim.lists.descriptions);
+    el.desc.value = row.description;
+    row.category = s.value;
+  });
   fillSelect(el.category, claim.categories || [], 'Pick a category');
   el.category.value = row.category;
   el.currency = control('input', 'currency', row, (i) => {
@@ -440,8 +509,13 @@ function buildRow(row) {
   });
   el.sgd = document.createElement('td');
   el.sgd.className = 'sgd num';
+  el.check = control('input', 'check', row, (c) => { row.checked = c.checked; });
+  el.check.type = 'checkbox';
+  el.remove = button('×', () => {});
+  el.remove.className = 'remove';
   el.tr.append(el.no, cellWith(el.photo), cellWith(el.date), cellWith(el.country), cellWith(el.category),
-    cellWith(el.currency), cellWith(el.amount), el.sgd, document.createElement('td'));
+    cellWith(el.currency), cellWith(el.amount), el.sgd, cellWith(el.check, el.remove));
+  buildDetail(row, el);
   return el;
 }
 
@@ -471,11 +545,21 @@ function render() {
     }
     const cell = sgdCell(row, month, claim.rates);
     row.el = row.el || buildRow(row);
-    row.el.no.textContent = String(i + 1).padStart(2, '0');
+    const no = i + 1, name = receiptName(row), el = row.el;
+    el.no.textContent = String(no).padStart(2, '0');
+    el.photo.setAttribute('aria-label', 'Photo and remarks, No. ' + no + ', ' + name);
+    el.photo.setAttribute('aria-expanded', String(Boolean(row.open)));
+    el.date.setAttribute('aria-label', 'Date, No. ' + no);
+    el.country.setAttribute('aria-label', 'Country of booking, No. ' + no);
+    el.category.setAttribute('aria-label', 'Category, No. ' + no);
+    el.currency.setAttribute('aria-label', 'Currency, No. ' + no);
+    el.amount.setAttribute('aria-label', 'Amount, No. ' + no);
+    el.check.setAttribute('aria-label', 'Checked, No. ' + no + ', ' + name);
+    el.remove.setAttribute('aria-label', 'Remove No. ' + no + ', ' + name);
     row.el.sgd.textContent = cell.text;
     return cell;
   });
-  syncChildren($('cleanRows'), claim.rows.map((row) => row.el.tr));
+  syncChildren($('cleanRows'), claim.rows.flatMap((row) => (row.open ? [row.el.tr, row.el.detail] : [row.el.tr])));
   $('sheetMeta').textContent = sheetMetaText(claim.rows, month);
   renderStatus(cells);
 }

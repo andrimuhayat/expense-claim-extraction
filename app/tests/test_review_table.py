@@ -227,3 +227,88 @@ def test_sheet_meta_month_spans(claim_page):
         "the form's Month and the Bank Indonesia rates for every amount.")
     assert p.evaluate("claimMonth(['2026-09-01', '2026-10-01', '2026-10-02', '2026-09-03', null])") == "2026-10"
     assert p.evaluate("claimMonth(['', null])") == ""
+
+
+def test_category_change_swaps_default_description_only(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(1)
+    row = p.locator("#sheet tr.receipt").first
+    row.locator("button.photo").click()
+    desc = p.get_by_label("Claim description")
+    expect(desc).to_have_value("Meals")
+    row.locator("select.category").select_option("Taxi")
+    expect(desc).to_have_value("Transport")
+    desc.fill("Team dinner")
+    row.locator("select.category").select_option("Meal")
+    expect(desc).to_have_value("Team dinner")
+
+
+def test_detail_row_opens_and_closes(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(2)
+    photos = p.locator("#sheet tr.receipt button.photo")
+    expect(photos.first).to_have_attribute("aria-expanded", "false")
+    photos.first.click()
+    expect(photos.first).to_have_attribute("aria-expanded", "true")
+    detail = p.locator("#sheet tr.detail")
+    expect(detail).to_have_count(1)
+    expect(detail.locator("td")).to_have_attribute("colspan", "9")
+    expect(detail.get_by_role("link", name="Open full size")).to_have_attribute("target", "_blank")
+    expect(detail.locator("img")).to_have_attribute("alt", "Receipt photo: Shop")
+    remarks = detail.get_by_label("Remarks")
+    expect(remarks).to_have_attribute("rows", "3")
+    expect(remarks).to_have_value("Lunch at Shop")
+    expect(detail).to_contain_text("File: r0.png")
+    photos.nth(1).click()
+    expect(p.locator("#sheet tr.detail")).to_have_count(2)
+    detail.first.get_by_role("button", name="Close").click()
+    expect(p.locator("#sheet tr.detail")).to_have_count(1)
+    expect(photos.first).to_have_attribute("aria-expanded", "false")
+    assert p.evaluate("document.activeElement === document.querySelector('#sheet tr.receipt button.photo')")
+    photos.first.click()
+    expect(photos.first).to_have_attribute("aria-expanded", "true")
+    photos.first.click()
+    expect(photos.first).to_have_attribute("aria-expanded", "false")
+
+
+def test_row_controls_carry_aria_labels(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(1)
+    for label in ("Photo and remarks, No. 1, Shop", "Date, No. 1", "Country of booking, No. 1", "Category, No. 1",
+                  "Currency, No. 1", "Amount, No. 1", "Remove No. 1, Shop", "Checked, No. 1, Shop"):
+        expect(p.locator(f'#sheet [aria-label="{label}"]')).to_have_count(1)
+    served = cp.served
+    country = p.locator("#sheet select.country option")
+    expect(country).to_have_text(["Not set", *served["/api/countries"]])
+    assert country.first.get_attribute("value") == ""
+    category = p.locator("#sheet select.category option")
+    expect(category).to_have_text(["Pick a category", *served["/api/categories"]])
+    assert category.first.get_attribute("value") == ""
+
+
+def test_unrendered_pdf_previews_as_object(claim_page):
+    cp = claim_page(extract={**SHOP, "rendered_from_pdf": False})
+    p = cp.page
+    cp.choose({"name": "scan.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 synthetic"})
+    p.locator("#sheet button.photo").click()
+    expect(p.locator('#sheet tr.detail object[type="application/pdf"]')).to_have_attribute("aria-label", "Receipt Shop")
+
+
+def test_rendered_pdf_previews_the_stored_png(claim_page):
+    cp = claim_page(extract={**SHOP, "rendered_from_pdf": True, "image_url": "/api/receipts/x/image"})
+    p = cp.page
+    cp.choose({"name": "scan.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 synthetic"})
+    p.locator("#sheet button.photo").click()
+    expect(p.locator("#sheet tr.detail img")).to_have_attribute("src", "/api/receipts/x/image")
+
+
+def test_editing_marks_row_touched(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(1)
+    assert p.evaluate("claim.rows[0].touched") is False
+    p.locator("#sheet input[type=date]").fill("2026-10-06")
+    assert p.evaluate("claim.rows[0].touched") is True
