@@ -140,6 +140,7 @@ function setStatus(text, options = {}) {
   line.textContent = text;
   line.className = options.error ? 'error' : '';
   if (options.progress) line.append(' ', document.createElement('progress'));
+  if (options.undo) line.append(' ', button('Undo', options.undo));
 }
 
 function syncOtherEntity() {
@@ -493,6 +494,37 @@ function acceptAll() {
 }
 $('acceptAllBtn').addEventListener('click', acceptAll);
 
+function removedText(no, name, hadLater) {
+  return 'Removed No. ' + no + ', ' + name + '.' + (hadLater ? ' Later receipts moved up.' : '');
+}
+
+function restoredText(no, name) {
+  return 'Restored No. ' + no + ', ' + name + '.';
+}
+
+function removeRow(index) {
+  const [row] = claim.rows.splice(index, 1);
+  row.open = false;
+  claim.lastRemoved = { row, index };
+  claim.statusKind = 'other';
+  render();
+  setStatus(removedText(index + 1, receiptName(row), index < claim.rows.length), { undo: undoRemove });
+  const next = claim.rows[index] || claim.rows[index - 1];
+  (next ? next.el.remove : $('fileInput')).focus();
+}
+
+function undoRemove() {
+  if (!claim.lastRemoved) return;
+  const { row, index } = claim.lastRemoved;
+  claim.lastRemoved = null;
+  const at = Math.min(index, claim.rows.length);
+  claim.rows.splice(at, 0, row);
+  claim.statusKind = 'other';
+  render();
+  setStatus(restoredText(at + 1, receiptName(row)));
+  row.el.remove.focus();
+}
+
 function groupHeader(title) {
   const tr = document.createElement('tr');
   tr.className = 'group';
@@ -568,7 +600,7 @@ function buildRow(row) {
   el.sgd.className = 'sgd num';
   el.check = control('input', 'check', row, (c) => { row.checked = c.checked; });
   el.check.type = 'checkbox';
-  el.remove = button('×', () => {});
+  el.remove = button('×', () => removeRow(claim.rows.indexOf(row)));
   el.remove.className = 'remove';
   el.tr.append(el.no, cellWith(el.photo), cellWith(el.date), cellWith(el.country), cellWith(el.category),
     cellWith(el.currency), cellWith(el.amount), el.sgd, cellWith(el.check, el.remove));

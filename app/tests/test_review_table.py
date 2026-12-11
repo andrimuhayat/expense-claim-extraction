@@ -418,3 +418,53 @@ def test_accept_focuses_heading_while_rows_unchecked(claim_page):
     assert p.evaluate("document.activeElement === document.querySelector('#sheet h2')")
     assert p.get_attribute("#sheet h2", "tabindex") == "-1"
     expect(p.locator("#downloadLabel")).to_have_text("1 to check")
+
+
+def focused_label(p):
+    return p.evaluate("document.activeElement.getAttribute('aria-label')")
+
+
+def test_remove_renumbers_and_undo_restores(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(3)
+    p.get_by_role("button", name="Remove No. 2, Shop").click()
+    expect(p.locator("#sheet tr.receipt td.no")).to_have_text(["01", "02"])
+    expect(p.locator("#status")).to_contain_text("Removed No. 2, Shop. Later receipts moved up.")
+    assert p.evaluate("claim.rows.map(r => r.fileName)") == ["r0.png", "r2.png"]
+    assert focused_label(p) == "Remove No. 2, Shop"
+    p.locator("#status").get_by_role("button", name="Undo").click()
+    expect(p.locator("#sheet tr.receipt td.no")).to_have_text(["01", "02", "03"])
+    expect(p.locator("#status")).to_have_text("Restored No. 2, Shop.")
+    assert p.evaluate("claim.rows.map(r => r.fileName)") == ["r0.png", "r1.png", "r2.png"]
+    assert focused_label(p) == "Remove No. 2, Shop"
+
+
+def test_remove_last_row_focuses_previous_then_file_input(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(2)
+    p.get_by_role("button", name="Remove No. 2, Shop").click()
+    expect(p.locator("#status")).to_have_text("Removed No. 2, Shop. Undo")
+    assert focused_label(p) == "Remove No. 1, Shop"
+    p.get_by_role("button", name="Remove No. 1, Shop").click()
+    expect(p.locator("#status")).to_contain_text("Removed No. 1, Shop.")
+    expect(p.get_by_role("heading", name="Nothing on the claim yet")).to_be_visible()
+    assert p.evaluate("document.activeElement.id") == "fileInput"
+
+
+def test_only_last_removal_undoes(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(3)
+    p.get_by_role("button", name="Remove No. 3, Shop").click()
+    p.get_by_role("button", name="Remove No. 1, Shop").click()
+    p.locator("#status").get_by_role("button", name="Undo").click()
+    assert p.evaluate("claim.rows.map(r => r.fileName)") == ["r0.png", "r1.png"]
+    expect(p.locator("#status").get_by_role("button", name="Undo")).to_have_count(0)
+
+
+def test_removed_name_falls_back_to_description_then_file(claim_page):
+    p = claim_page().page
+    assert p.evaluate("receiptName({vendor: '', description: 'Taxi home', fileName: 'a.png'})") == "Taxi home"
+    assert p.evaluate("receiptName({vendor: '', description: '', fileName: 'a.png'})") == "a.png"
