@@ -20,3 +20,11 @@ def _offline(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     monkeypatch.delenv("GEMINI_BASE_URL", raising=False)
+
+    import bi_rates
+
+    def no_bank_indonesia(*args, **kwargs):
+        raise AssertionError("a test tried to reach Bank Indonesia's page")
+
+    monkeypatch.setattr(bi_rates, "fetch_daily_sell_rates", no_bank_indonesia)
+    monkeypatch.setattr(bi_rates, "_MEMORY_CACHE", {})
