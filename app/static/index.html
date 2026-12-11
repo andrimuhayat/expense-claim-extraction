@@ -4,119 +4,1414 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Expense Claim</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@500&family=Geist:wght@400;500;600&display=swap">
 <style>
-  :root { --ink:#111; --muted:#5f6368; --line:#d8d8d8; --fill:#f2f2f2; --bad:#b3261e; --ok:#1e6b3a; }
+  :root {
+    --brand:#0E1737; --ink:#0E1737; --ink-hover:#1B2550; --accent:#FF6436;
+    --surface:#FFFFFF; --canvas:#F4F5F8; --subtle:#EEF0F5; --line:#E2E5EC; --line-strong:#8B92A8;
+    --muted:#5A6178; --on-brand:#FFFFFF; --on-brand-muted:#AEB4C8;
+    --danger:#B42318; --danger-on-brand:#FCA5A5; --warning:#B54708; --success:#6CE9A6;
+    --ease:cubic-bezier(.16, 1, .3, 1); --bar-h:0px;
+    --sans:Geist, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --serif:"EB Garamond", Georgia, "Times New Roman", serif;
+    color-scheme: light;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.45 Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:#fff; }
-  header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-bottom:1px solid var(--line); }
-  h1 { font-size:18px; margin:0; font-weight:600; }
-  .pill { font-size:13px; padding:4px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); }
-  .pill.ok { color:var(--ok); border-color:var(--ok); }
-  .pill.bad { color:var(--bad); border-color:var(--bad); }
-  main { max-width:1080px; margin:0 auto; padding:24px; }
-  .drop { display:block; border:2px dashed var(--line); border-radius:8px; padding:28px; text-align:center; background:var(--fill); cursor:pointer; }
-  .drop.over, .drop:focus-within { border-color:var(--ink); }
+  body { margin:0; font:15px/1.5 var(--sans); color:var(--ink); background:var(--canvas); accent-color:var(--ink); caret-color:var(--ink); font-variant-numeric:tabular-nums; }
+  header { display:grid; grid-template-columns:auto auto minmax(0, 1fr); grid-template-rows:minmax(64px, auto) auto; column-gap:20px; align-items:center; padding:0 32px; background:var(--brand); color:var(--on-brand); }
+  header .bar, .claim-form { display:contents; }
+  header h1 { grid-column:1; grid-row:1; }
+  header #health { grid-column:2; grid-row:1; justify-self:start; }
+  header .claim-row:first-child { grid-column:3; grid-row:1; align-items:center; flex-wrap:wrap; column-gap:14px; row-gap:10px; padding:10px 0; }
+  header fieldset.claim-row { grid-column:1 / -1; grid-row:2; display:block; border-top:1px solid rgb(255 255 255 / .12); padding:10px 0 2px; }
+  .claim-row { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; margin:0; padding:0; border:0; min-width:0; }
+  .claim-row legend { float:left; margin:0 20px 10px 0; padding:0; font-size:13px; line-height:36px; color:var(--on-brand-muted); }
+  header fieldset .field { display:inline-flex; margin:0 20px 10px 0; vertical-align:top; }
+  .field { display:flex; flex-direction:column; gap:4px; font-size:12px; font-weight:500; color:var(--muted); }
+  .field input, .field select { font:inherit; font-size:15px; font-weight:400; color:var(--ink); height:40px; padding:0 12px; border:1px solid var(--line-strong); border-radius:8px; background:var(--surface); }
+  header .field { flex-direction:row; align-items:center; gap:8px; font-size:13px; color:var(--on-brand-muted); }
+  header .field input, header .field select { height:36px; font-size:14px; color:var(--on-brand); border-color:rgb(255 255 255 / .4); background-color:rgb(255 255 255 / .08); }
+  header .field input { width:190px; }
+  header .field select { width:96px; }
+  header fieldset .field input { width:170px; }
+  header .field option { color:var(--ink); background:var(--surface); }
+  header .field input::placeholder { color:var(--on-brand-muted); }
+  .field[hidden] { display:none; }
+  @media (max-width:1439px) {
+    header fieldset .field { margin-right:16px; }
+    header .claim-row:first-child { column-gap:16px; }
+    header .claim-row:first-child .field input { width:160px; }
+    header fieldset .field input { width:130px; }
+    header fieldset #client, header fieldset #project { width:190px; }
+  }
+  @media (min-width:1280px) {
+    header { position:sticky; top:0; z-index:30; }
+    header[data-sticky="off"] { position:static; }
+  }
+  @media (max-width:560px) {
+    header { grid-template-columns:minmax(0, 1fr) auto; grid-template-rows:auto auto auto; padding:0 16px; }
+    header h1 { grid-column:1; grid-row:1; padding-top:12px; }
+    header #health { grid-column:2; grid-row:1; margin-top:12px; }
+    header .claim-row:first-child { grid-column:1 / -1; grid-row:2; }
+    header fieldset.claim-row { grid-row:3; }
+    header .claim-row:first-child .field, header fieldset .field { display:flex; width:100%; margin-right:0; justify-content:space-between; }
+    header .claim-row:first-child .field input, header .claim-row:first-child .field select,
+    header fieldset .field input, header fieldset .field select, header fieldset #client, header fieldset #project { width:100%; max-width:240px; margin-left:auto; }
+    header #downloadBtn { flex:1 0 100%; margin-left:0; }
+    .claim-row legend { float:none; line-height:1.5; margin-bottom:6px; }
+  }
+  button { display:inline-flex; align-items:center; justify-content:center; gap:8px; height:40px; padding:0 16px; border:1px solid transparent; border-radius:8px; background:var(--ink); color:var(--on-brand); font:500 14px/1 var(--sans); cursor:pointer; transition:background .15s, border-color .15s, color .15s, outline-color .15s; }
+  button:hover:not(:disabled) { background:var(--ink-hover); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button[aria-busy="true"] { cursor:progress; }
+  button.ghost, td.check button.remove, tr.detail .detail-body > button, .dup button:last-of-type, #queue button { background:var(--surface); border-color:var(--line-strong); color:var(--ink); }
+  button.ghost:hover:not(:disabled), td.check button.remove:hover:not(:disabled), tr.detail .detail-body > button:hover:not(:disabled), .dup button:last-of-type:hover:not(:disabled), #queue button:hover:not(:disabled) { background:var(--subtle); }
+  button[hidden] { display:none; }
+  #downloadBtn { margin-left:auto; background:var(--on-brand); color:var(--ink); }
+  #downloadBtn:hover:not(:disabled) { background:var(--subtle); }
+  #downloadBtn:disabled { background:rgb(255 255 255 / .16); color:var(--on-brand-muted); opacity:1; }
+  h1 { font:500 22px/1.2 var(--serif); margin:0; }
+  .pill { display:inline-flex; align-items:center; gap:8px; height:26px; padding:0 10px; border-radius:999px; background:rgb(255 255 255 / .08); color:var(--on-brand); font-size:12px; font-weight:500; }
+  .pill::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--on-brand-muted); }
+  .pill.ok::before { background:var(--success); }
+  .pill.bad::before { background:var(--danger-on-brand); }
+  main { display:grid; grid-template-columns:minmax(0, 1fr) clamp(320px, 26vw, 380px); column-gap:28px; align-items:start; max-width:1600px; margin:0 auto; padding:28px 32px 56px; }
+  main > * { grid-column:1; min-width:0; }
+  #slip { grid-column:2; grid-row:1 / span 12; align-self:start; }
+  @media (max-width:1279px) {
+    main { grid-template-columns:minmax(0, 1fr); }
+    #slip { grid-column:1; grid-row:auto; max-width:560px; width:100%; margin-top:28px; }
+  }
+  @media (max-width:560px) { main { padding:16px; } }
+  /* Work area: panels, drop zone, status, table */
+  main > :not(#slip) { margin:0 0 16px; }
+  #claimPanel, #emptyState, #sheet { background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 1px 2px rgb(14 23 55 / .05); }
+  #claimPanel summary { display:flex; align-items:center; gap:8px; padding:16px 20px; cursor:pointer; list-style:none; font-size:15px; font-weight:600; }
+  #claimPanel summary::-webkit-details-marker { display:none; }
+  #claimPanel summary::after { content:""; margin-left:auto; width:16px; height:16px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%230E1737' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") center / 16px no-repeat; transition:transform .15s var(--ease); }
+  #claimPanel[open] summary::after { transform:rotate(180deg); }
+  #claimSummary { font-weight:400; color:var(--muted); }
+  #claimPanel .claim-row { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:16px; padding:0 20px 20px; }
+  .drop { position:relative; display:grid; grid-template-columns:20px minmax(0, 1fr) auto; column-gap:16px; align-items:center; min-height:76px; padding:14px 22px; border:1.5px dashed var(--line-strong); border-radius:12px; background:var(--surface); transition:background .15s, border-color .15s; }
+  .drop::before { content:""; grid-column:1; grid-row:1 / span 2; width:20px; height:20px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none' stroke='%230E1737' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13V4M6.5 7.5L10 4l3.5 3.5M3.5 13v2.5h13V13'/%3E%3C/svg%3E") center / 20px no-repeat; }
+  .drop strong { grid-column:2; grid-row:1; font-size:15px; font-weight:600; }
+  .drop p { grid-column:2; grid-row:2; margin:0; color:var(--muted); font-size:14px; }
+  .drop button { grid-column:3; grid-row:1 / span 2; }
+  .drop:hover, .drop.over { border-color:var(--ink); background:var(--subtle); }
+  .drop:focus-within { outline:2px solid var(--ink); outline-offset:2px; }
   .drop input { position:absolute; opacity:0; width:1px; height:1px; }
-  .drop strong { display:block; font-size:16px; }
-  .drop span { color:var(--muted); font-size:13px; }
-  #status { min-height:22px; margin:12px 0; color:var(--muted); }
-  table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
-  th { background:var(--fill); font-size:13px; font-weight:600; }
-  td.num { text-align:right; font-variant-numeric:tabular-nums; }
-  td img { width:48px; height:48px; object-fit:cover; border:1px solid var(--line); border-radius:4px; display:block; }
-  tr.failed td { color:var(--bad); }
-  .empty { color:var(--muted); text-align:center; padding:28px 10px; }
+  #status { min-height:22px; margin-bottom:16px; color:var(--muted); display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:14px; }
+  #status.error { color:var(--danger); }
+  #status progress { appearance:none; -webkit-appearance:none; width:120px; height:3px; border:0; border-radius:999px; overflow:hidden; background:linear-gradient(var(--accent), var(--accent)) 0 0 / 40% 100% no-repeat, var(--line); }
+  #status progress::-webkit-progress-bar { background:transparent; }
+  #status progress::-webkit-progress-value { background:transparent; }
+  #status button { height:auto; padding:0; border:0; border-radius:0; background:none; color:var(--ink); font-weight:400; text-decoration:underline; }
+  #queue { list-style:none; padding:0; display:flex; flex-direction:column; gap:8px; font-size:14px; }
+  #queue[hidden] { display:none; }
+  #queue li { display:flex; align-items:center; gap:12px; }
+  #queue .state { color:var(--muted); }
+  #queue li.failed .state { color:var(--danger); }
+  #queue button { height:32px; padding:0 12px; font-size:13px; }
+  #emptyState { padding:36px 40px; }
+  #emptyState h2 { margin:0 0 8px; font-size:18px; font-weight:600; letter-spacing:-.01em; color:var(--ink); }
+  #emptyState p { margin:0; max-width:62ch; color:var(--muted); }
+  .sheet-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:20px 20px 4px; }
+  #sheet h2 { margin:0; font-size:18px; font-weight:600; letter-spacing:-.01em; }
+  #sheetMeta { padding:0 20px 16px; margin:0; color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:14px; }
+  thead th:nth-child(1) { width:36px; } thead th:nth-child(2) { width:46px; } thead th:nth-child(3) { width:128px; }
+  thead th:nth-child(4) { width:120px; } thead th:nth-child(6) { width:60px; } thead th:nth-child(7) { width:92px; }
+  thead th:nth-child(8) { width:88px; } thead th:nth-child(9) { width:120px; }
+  th, td { text-align:left; padding:8px 4px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  thead th { position:sticky; top:var(--bar-h); z-index:5; height:40px; padding:0 4px; background:var(--surface); font-size:12px; font-weight:500; color:var(--muted); }
+  td.num, th.num { text-align:right; }
+  td.sgd { font-weight:600; }
+  td.sgd[data-state="pending"] { color:var(--muted); text-decoration:underline dotted 1px; text-underline-offset:3px; }
+  td.sgd[data-state="error"] { color:var(--danger); font-weight:500; }
+  tr.group th { padding:12px 8px 8px; background:var(--surface); font-size:14px; font-weight:600; color:var(--ink); }
+  #okHead th { padding-top:24px; }
+  #needsTitle { color:var(--warning); }
+  tr.group .hint { font-weight:400; font-size:13px; color:var(--muted); margin-left:8px; }
+  tr.receipt:hover td { background:var(--subtle); }
+  tr.receipt td.no { padding-left:8px; color:var(--muted); }
+  tr.receipt input, tr.receipt select { width:100%; max-width:100%; height:34px; padding:0 6px; border:1px solid transparent; border-radius:8px; background-color:transparent; font:inherit; font-size:14px; color:var(--ink); transition:border-color .15s, background-color .15s; }
+  tr.receipt select { appearance:none; -webkit-appearance:none; padding-right:22px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%230E1737' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 4px center; background-size:16px; }
+  tr.receipt input:hover, tr.receipt select:hover { border-color:var(--line-strong); }
+  tr.receipt input.currency { text-transform:uppercase; }
+  tr.receipt input.amount { text-align:right; font-weight:600; }
+  .flags { margin-top:4px; display:flex; align-items:flex-start; gap:6px; font-size:12px; font-weight:500; line-height:1.4; }
+  .flags::before { content:""; flex:none; width:6px; height:6px; margin-top:5px; border-radius:50%; background:currentColor; }
+  .flags[data-kind="block"] { color:var(--danger); }
+  .flags[data-kind="look"] { color:var(--warning); }
+  .flags:empty { display:none; }
+  button.photo { display:block; width:34px; height:44px; padding:0; overflow:hidden; border:1px solid var(--line); border-radius:6px; background:var(--subtle); }
+  button.photo:hover:not(:disabled) { background:var(--subtle); }
+  button.photo img { width:100%; height:100%; object-fit:cover; display:block; }
+  button.photo .doc { font-size:11px; font-weight:600; color:var(--muted); }
+  button.photo[aria-expanded="true"] { outline:2px solid var(--ink); outline-offset:2px; }
+  td.check { white-space:nowrap; }
+  td.check button.accept { height:32px; padding:0 10px; font-size:13px; }
+  td.check button.remove { width:28px; height:28px; padding:0; margin-left:8px; font-size:0; vertical-align:middle; background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%230E1737' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M4 4l8 8M12 4l-8 8'/%3E%3C/svg%3E") center / 16px no-repeat; }
+  td.check input[type=checkbox] { width:18px; height:18px; margin:0; vertical-align:middle; }
+  tr.detail td { background:var(--subtle); border-bottom:1px solid var(--line); padding:16px 20px; }
+  .detail-body { display:grid; grid-template-columns:minmax(280px, 42%) minmax(0, 1fr); gap:12px 24px; align-items:start; }
+  .detail-body > :not(figure) { grid-column:2; }
+  .detail-body figure { grid-column:1; grid-row:1 / span 6; margin:0; display:flex; flex-direction:column; gap:8px; padding:12px; max-height:560px; overflow:auto; border-radius:6px; background:var(--canvas); }
+  .detail-body figure img, .detail-body figure object { max-width:100%; display:block; border-radius:6px; }
+  .detail-body figure object { height:420px; }
+  .detail-body a { color:var(--ink); text-decoration:underline; font-size:14px; }
+  .detail-body .file { color:var(--muted); font-size:13px; margin:0; }
+  .detail-body > button { justify-self:end; }
+  .detail-body textarea { font:inherit; font-size:15px; color:var(--ink); padding:8px 12px; border:1px solid var(--line-strong); border-radius:8px; background:var(--surface); resize:vertical; }
+  .dup { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px; border:1px dashed var(--warning); border-radius:8px; background:var(--surface); }
+  .dup[hidden] { display:none; }
+  .dup p { margin:0; }
+  .dup img { max-height:120px; border-radius:6px; }
+  .field input:hover, .field select:hover { border-color:var(--ink); }
+  .field select, header .field select { appearance:none; -webkit-appearance:none; padding-right:36px; background-repeat:no-repeat; background-position:right 12px center; background-size:16px; }
+  .field select { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%230E1737' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); }
+  header .field select { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23FFFFFF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); }
+  input:focus-visible, select:focus-visible, textarea:focus-visible { border-color:var(--ink); }
+  tr.receipt [aria-invalid="true"], .field [aria-invalid="true"] { border-color:var(--danger); }
+  tr.receipt input:focus-visible, tr.receipt select:focus-visible, tr.receipt [aria-invalid="true"]:focus-visible { border-color:var(--ink); }
+  :focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+  header :focus-visible { outline-color:var(--accent); }
+  #slip :focus-visible { outline-color:var(--accent); }
+  header .field input:focus-visible, header .field select:focus-visible { border-color:var(--on-brand); }
+  ::selection { background:rgb(14 23 55 / .14); color:var(--ink); }
+  #slip ::selection { background:rgb(255 255 255 / .24); color:var(--on-brand); }
+  * { scrollbar-width:thin; scrollbar-color:var(--line-strong) transparent; }
+  #slip * { scrollbar-color:rgb(255 255 255 / .3) transparent; }
+  /* Motion: one authored moment (the line feed), a row fade and the progress sweep */
+  @keyframes line-feed { from { clip-path:inset(0 0 100% 0); transform:translateY(-10px); } to { clip-path:inset(0); transform:none; } }
+  @keyframes row-join { from { opacity:.35; } to { opacity:1; } }
+  @keyframes progress-sweep { from { background-position:-48px 0, 0 0; } to { background-position:120px 0, 0 0; } }
+  #lines li.feed { animation:line-feed .46s var(--ease) both; }
+  tr.receipt.joined { animation:row-join .6s var(--ease) both; }
+  #status progress:indeterminate { animation:progress-sweep 1.1s linear infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    #lines li.feed, tr.receipt.joined, #status progress:indeterminate { animation:none; }
+  }
+  @media (max-width:999px) {
+    #sheet { overflow-x:auto; }
+    table { min-width:860px; }
+    .sheet-head, #sheetMeta { position:sticky; left:0; }
+  }
+  @media (max-width:860px) {
+    .detail-body { grid-template-columns:minmax(0, 1fr); }
+    .detail-body > *, .detail-body figure { grid-column:1; grid-row:auto; }
+    .detail-body figure { max-width:420px; }
+    #claimPanel .claim-row { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width:560px) {
+    #claimPanel .claim-row { grid-template-columns:minmax(0, 1fr); }
+    .drop { grid-template-columns:20px minmax(0, 1fr); row-gap:12px; }
+    .drop button { grid-column:1 / -1; grid-row:3; }
+    #emptyState { padding:24px 20px; }
+  }
+
+  /* The rate slip: a navy card with a halftone corner and one coral dot */
+  #slip { position:relative; display:flex; flex-direction:column; overflow:hidden; padding:24px; border-radius:16px; background:var(--brand); color:var(--on-brand); box-shadow:0 16px 40px -12px rgb(14 23 55 / .45); font-size:14px; }
+  #slip::before { content:""; position:absolute; top:0; right:0; width:180px; height:180px; pointer-events:none; background-image:radial-gradient(circle, rgb(255 255 255 / .24) 1.4px, transparent 1.8px); background-size:10px 10px; -webkit-mask-image:radial-gradient(circle at 100% 0, #000, transparent 70%); mask-image:radial-gradient(circle at 100% 0, #000, transparent 70%); }
+  #slip > * { position:relative; z-index:1; flex:0 0 auto; margin:0; }
+  #slip [hidden] { display:none; }
+  #slipMonth { font:500 18px/1.3 var(--serif); letter-spacing:.04em; }
+  #slipWho { padding-bottom:16px; border-bottom:1px solid rgb(255 255 255 / .12); font-size:12px; font-weight:400; color:var(--on-brand-muted); }
+  #slipEmpty, #ratesEmpty { padding:16px 0; color:var(--on-brand-muted); }
+  #lines { list-style:none; padding:0; flex:0 1 auto; min-height:96px; overflow-y:auto; }
+  #lines li { display:grid; grid-template-columns:22px 30px minmax(0, 1fr) auto; column-gap:10px; align-items:center; padding:10px 0; border-bottom:1px solid rgb(255 255 255 / .12); }
+  #lines .no { grid-column:1; grid-row:1 / span 2; color:var(--on-brand-muted); }
+  #lines img { grid-column:2; grid-row:1 / span 2; width:30px; height:38px; border-radius:6px; object-fit:cover; }
+  #lines .desc { grid-column:3; grid-row:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #lines .sub, #lines .orig { font-size:12px; color:var(--on-brand-muted); }
+  #lines .sub { grid-column:3; grid-row:2; }
+  #lines .value { grid-column:4; grid-row:1; text-align:right; font-weight:500; }
+  #lines .orig { grid-column:4; grid-row:2; text-align:right; }
+  #lines .reason { grid-column:3 / -1; grid-row:3; font-size:12px; color:var(--danger-on-brand); }
+  #lines li[data-state="pending"] .value { color:var(--on-brand-muted); text-decoration:underline dotted 1px; text-underline-offset:3px; }
+  #lines li[data-state="error"] .value { color:var(--danger-on-brand); }
+  #ratesTitle { padding-top:16px; font-size:12px; font-weight:500; color:var(--on-brand-muted); }
+  #rates { flex:0 1 auto; min-height:0; overflow-y:auto; display:grid; grid-template-columns:minmax(0, 1fr) auto; column-gap:12px; padding:8px 0 12px; }
+  #rates dt { padding:6px 0; }
+  #rates dd { margin:0; padding:6px 0; text-align:right; }
+  #rates dd small { display:block; font-size:12px; color:var(--on-brand-muted); }
+  #rates [data-state="pending"] { color:var(--on-brand-muted); text-decoration:underline dotted 1px; text-underline-offset:3px; }
+  #rates dd[data-state="error"], #rates dt[data-state="error"] { color:var(--danger-on-brand); }
+  #rates button { height:auto; padding:0; border:0; border-radius:0; background:none; color:var(--on-brand); font:inherit; text-decoration:underline; }
+  #ratesNote { font-size:12px; color:var(--on-brand-muted); padding-bottom:16px; }
+  #totalLine { padding-top:16px; border-top:1px solid rgb(255 255 255 / .24); display:flex; flex-direction:column; gap:6px; }
+  #totalCur { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; letter-spacing:.04em; color:var(--on-brand-muted); }
+  #totalCur::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--accent); }
+  #total { font-size:40px; font-weight:600; line-height:1; letter-spacing:-.02em; color:var(--on-brand); }
+  #payTotal { display:flex; align-items:baseline; gap:8px; padding-top:12px; font-size:13px; }
+  #payValue { font-size:15px; font-weight:500; color:var(--on-brand); }
+  #payValue[data-pending] { text-decoration:underline dotted 1px; }
+  #totalNote { padding-top:8px; font-size:12px; color:var(--on-brand-muted); }
+  #totalNote[data-kind="error"] { color:var(--danger-on-brand); }
+  #sheetTotal { font-size:20px; font-weight:600; }
+  @media (min-width:1280px) {
+    #slip { position:sticky; top:calc(var(--bar-h) + 28px); max-height:calc(100vh - var(--bar-h) - 56px); }
+    #sheetTotal { display:none; }
+  }
+  @media (max-width:1279px) {
+    #lines { max-height:min(46vh, 520px); }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Expense Claim</h1>
-  <span class="pill" id="health">Checking Gemini…</span>
+  <div class="bar">
+    <h1>Expense Claim</h1>
+    <span class="pill" id="health">Checking Gemini…</span>
+  </div>
+  <form class="claim-form" id="claimForm" novalidate>
+    <div class="claim-row">
+      <label class="field">Employee
+        <input id="employee_name" name="employee_name" type="text" placeholder="Your full name" autocomplete="name">
+      </label>
+      <label class="field">Office
+        <select id="office" name="office">
+          <option value="SG">SG</option>
+          <option value="MY">MY</option>
+          <option value="ID" selected>ID</option>
+        </select>
+      </label>
+      <label class="field">Reimburse in
+        <select id="payout_currency" name="payout_currency"></select>
+      </label>
+      <button type="button" id="downloadBtn" disabled><span id="downloadLabel">Download claim</span></button>
+    </div>
+    <fieldset class="claim-row">
+      <legend>Same on every receipt</legend>
+      <label class="field">Client
+        <input id="client" name="client" type="text" list="clientList" placeholder="Client name" autocomplete="off">
+      </label>
+      <datalist id="clientList"></datalist>
+      <label class="field">Project
+        <input id="project" name="project" type="text" list="projectList" placeholder="Project name" autocomplete="off">
+      </label>
+      <datalist id="projectList"></datalist>
+      <label class="field">Project code
+        <input id="project_code" name="project_code" type="text" placeholder="Project code" spellcheck="false" autocomplete="off">
+      </label>
+      <label class="field">Chargeable?
+        <select id="chargeable" name="chargeable"><option value="">Not set</option></select>
+      </label>
+      <label class="field" id="otherWrap" hidden>Which entity
+        <input id="chargeable_other_entity" name="chargeable_other_entity" type="text" placeholder="Entity name" autocomplete="off">
+      </label>
+    </fieldset>
+  </form>
 </header>
 <main>
-  <label class="drop" id="drop">
-    <input type="file" id="files" accept="image/*" multiple>
-    <strong>Drop receipt photos here, or choose files</strong>
-    <span>One photo per receipt</span>
-  </label>
+  <details id="claimPanel">
+    <summary>Sign-off <span id="claimSummary">Business Director and Director not set</span></summary>
+    <div class="claim-row">
+      <label class="field">Validated by
+        <input id="validated_by" name="validated_by" type="text" autocomplete="off">
+      </label>
+      <label class="field">Business Director or Leader
+        <input id="business_director" name="business_director" type="text" autocomplete="off">
+      </label>
+      <label class="field">Director
+        <input id="director" name="director" type="text" autocomplete="off">
+      </label>
+    </div>
+  </details>
+  <div class="drop" id="drop">
+    <input type="file" id="fileInput" accept="image/*,.pdf" multiple aria-label="Add receipts">
+    <strong>Add receipts</strong>
+    <p>Drop the month's photos or PDFs here, or choose them all at once. Each one is read in about 8 seconds and joins the table below.</p>
+    <button type="button" id="chooseBtn" tabindex="-1">Choose files</button>
+  </div>
   <p id="status" role="status" aria-live="polite"></p>
-  <table aria-label="Receipts">
-    <thead>
-      <tr><th>No.</th><th>Receipt</th><th>Vendor</th><th>Date</th><th>Currency</th><th>Amount</th><th>Remarks</th></tr>
-    </thead>
-    <tbody id="rows">
-      <tr id="emptyRow"><td class="empty" colspan="7">Nothing on the claim yet.</td></tr>
-    </tbody>
-  </table>
+  <ol id="queue" aria-label="Reading queue" hidden></ol>
+  <section id="emptyState">
+    <h2>Nothing on the claim yet</h2>
+    <p>Add every receipt for the claim at once. Each one lands in a table with its date, country, category and amount. Rows that need you sit at the top; the rest take one click to accept.</p>
+  </section>
+  <section id="sheet" hidden aria-labelledby="sheetHeading">
+    <div class="sheet-head">
+      <h2 id="sheetHeading" tabindex="-1">Receipts</h2>
+      <span id="sheetTotal"></span>
+      <button type="button" id="acceptAllBtn" hidden></button>
+    </div>
+    <p id="sheetMeta"></p>
+    <table aria-labelledby="sheetHeading">
+      <thead>
+        <tr><th scope="col">No.</th><th scope="col">Photo</th><th scope="col">Date</th><th scope="col">Country</th><th scope="col">Category</th><th scope="col">Currency</th><th scope="col" class="num">Amount</th><th scope="col" class="num">In SGD</th><th scope="col">Checked</th></tr>
+      </thead>
+      <tbody id="rows">
+        <tr id="needsHead" class="group" hidden><th colspan="9" scope="colgroup"><span id="needsTitle"></span><span id="needsHint" class="hint">Fix what is red, compare possible duplicates, then accept.</span></th></tr>
+        <tr id="okHead" class="group" hidden><th colspan="9" scope="colgroup"><span id="okTitle"></span><span id="okHint" class="hint"></span></th></tr>
+      </tbody>
+    </table>
+  </section>
+  <aside id="slip" aria-label="Rate slip">
+    <h2 id="slipMonth">CLAIM</h2>
+    <p id="slipWho"></p>
+    <p id="slipEmpty">No receipts yet. Each one prints here with its converted amount once it is read.</p>
+    <ol id="lines" aria-label="Receipts on the slip"></ol>
+    <p id="ratesTitle">BI KURS TRANSAKSI · SELL MAX</p>
+    <dl id="rates"></dl>
+    <p id="ratesEmpty">Rates appear here once a receipt needs converting.</p>
+    <p id="ratesNote">Highest daily BI Sell rate in the claim month, for every receipt, cross-rated through IDR.</p>
+    <p id="totalLine"><span id="totalCur">TOTAL SGD</span> <span id="total">0.00</span></p>
+    <p id="payTotal" hidden><span id="payLabel"></span> <span id="payValue"></span></p>
+    <p id="totalNote" data-kind="normal"></p>
+  </aside>
 </main>
 <script>
-const rows = document.getElementById('rows');
-const statusLine = document.getElementById('status');
-const drop = document.getElementById('drop');
-const picker = document.getElementById('files');
-let count = 0;
+// ---- Part A: the claim header -------------------------------------------------------
+const PAYOUT_CURRENCIES = ['SGD', 'IDR', 'MYR', 'USD', 'EUR', 'GBP', 'AUD', 'JPY', 'CNY', 'HKD', 'KRW', 'PHP', 'THB', 'VND', 'AED'];
+const LISTS_ERROR = "Couldn't load the template lists. Is the app server still running?";
+const $ = (id) => document.getElementById(id);
+const statusLine = $('status');
+const claim = {
+  officeCurrency: { ID: 'IDR', MY: 'MYR', SG: 'SGD' },
+  categories: [],
+  countries: [],
+  chargeable: [],
+  lists: null,
+  payoutChosen: false,
+};
 
-function cell(text, className) {
-  const td = document.createElement('td');
-  td.textContent = text == null || text === '' ? '—' : String(text);
-  if (className) td.className = className;
-  return td;
+function option(value, text) {
+  const el = document.createElement('option');
+  el.value = value;
+  el.textContent = text == null ? value : text;
+  return el;
 }
 
-function addRow(receipt) {
-  const empty = document.getElementById('emptyRow');
-  if (empty) empty.remove();
-  count += 1;
-  const tr = document.createElement('tr');
-  tr.append(cell(count));
-  const pic = document.createElement('td');
-  if (receipt.image_url) {
-    const img = document.createElement('img');
-    img.src = receipt.image_url;
-    img.alt = 'Receipt ' + count;
-    pic.append(img);
-  } else {
-    pic.textContent = '—';
+// The status line: one text, optionally a progress indicator and an Undo button.
+// `mode` names a status that render() keeps current (the "All N read" line).
+const statusState = { mode: '' };
+
+function setStatus(text, error, extras) {
+  const opts = extras || {};
+  statusState.mode = opts.mode || '';
+  statusLine.replaceChildren(document.createTextNode(text));
+  statusLine.classList.toggle('error', Boolean(error));
+  if (opts.progress) {
+    const bar = document.createElement('progress');
+    bar.setAttribute('aria-label', opts.progressLabel || 'Reading receipts');
+    statusLine.append(bar);
   }
-  tr.append(pic);
-  if (receipt.error) {
-    tr.className = 'failed';
-    const td = cell(receipt.name + ': ' + receipt.error);
-    td.colSpan = 5;
-    tr.append(td);
-  } else {
-    const amount = receipt.amount == null ? null
-      : Number(receipt.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    tr.append(cell(receipt.vendor), cell(receipt.date), cell(receipt.currency), cell(amount, 'num'), cell(receipt.remarks));
+  if (opts.undo) {
+    const undo = document.createElement('button');
+    undo.type = 'button';
+    undo.textContent = 'Undo';
+    undo.addEventListener('click', opts.undo);
+    statusLine.append(undo);
   }
-  rows.append(tr);
 }
 
-async function readOne(file) {
-  const body = new FormData();
-  body.append('file', file);
+function syncPayout() {
+  $('payout_currency').value = claim.officeCurrency[$('office').value] || 'SGD';
+}
+
+function syncOtherEntity() {
+  $('otherWrap').hidden = !(claim.chargeable.length > 1 && $('chargeable').value === claim.chargeable[1]);
+}
+
+function syncSignOff() {
+  const leader = $('business_director').value.trim() !== '';
+  const director = $('director').value.trim() !== '';
+  $('claimSummary').textContent = leader && director ? 'approvers set'
+    : leader ? 'Director not set'
+    : director ? 'Business Director not set'
+    : 'Business Director and Director not set';
+}
+
+PAYOUT_CURRENCIES.forEach((code) => $('payout_currency').append(option(code)));
+syncPayout();
+$('office').addEventListener('change', () => { claim.payoutChosen = false; syncPayout(); });
+$('payout_currency').addEventListener('change', () => { claim.payoutChosen = true; });
+$('chargeable').addEventListener('change', syncOtherEntity);
+$('business_director').addEventListener('input', syncSignOff);
+$('director').addEventListener('input', syncSignOff);
+syncSignOff();
+
+async function getJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(url + ' answered ' + response.status);
+  return response.json();
+}
+
+const listsReady = Promise.all(['/api/categories', '/api/chargeable-options', '/api/countries', '/api/lists'].map(getJson))
+  .then(([categories, chargeable, countries, lists]) => {
+    claim.categories = categories;
+    claim.chargeable = chargeable;
+    claim.countries = countries;
+    claim.lists = lists;
+    if (lists.office_currency) claim.officeCurrency = lists.office_currency;
+    if (!claim.payoutChosen) syncPayout();
+    chargeable.forEach((value) => $('chargeable').append(option(value)));
+    (lists.clients || []).forEach((name) => $('clientList').append(option(name)));
+    (lists.projects || []).forEach((name) => $('projectList').append(option(name)));
+    if (!$('validated_by').value && lists.validated_by) $('validated_by').value = lists.validated_by;
+    syncOtherEntity();
+  });
+listsReady.catch(() => setStatus(LISTS_ERROR, true));
+
+// ---- Part B: the receipt review table -----------------------------------------------
+const READERS = 2;
+const MAX_ROWS = 54;
+const WHOLE_CURRENCIES = ['IDR', 'JPY', 'KRW', 'VND'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const READ_ERROR = 'The server could not read this receipt.';
+const CLAIM_MONTH_TAIL = ", from most of the receipts: the form's Month and the Bank Indonesia rates for every amount.";
+
+const sheet = {
+  receipts: [],      // claim order
+  queue: [],         // reading queue entries
+  rates: new Map(),  // "<currency>:<YYYY-MM>" -> { state, value }
+  lastRemoved: null,
+  batchRead: 0,      // receipts read since the queue last started
+  notice: '',        // the capacity message, kept while the queue reads
+  nextId: 1,
+};
+
+function plural(n, one, many) {
+  return n + ' ' + (n === 1 ? one : (many || one + 's'));
+}
+
+function parseAmount(text) {
+  let s = String(text == null ? '' : text).replace(/\s+/g, '');
+  if (!s) return null;
+  const comma = s.lastIndexOf(',');
+  const dot = s.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) {
+    s = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  } else if (comma >= 0) {
+    s = /^-?\d+,\d{1,2}$/.test(s) ? s.replace(',', '.') : s.replace(/,/g, '');
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+function formatAmount(amount, currency) {
+  return WHOLE_CURRENCIES.includes(currency) ? String(Math.round(amount)) : amount.toFixed(2);
+}
+
+function normCurrency(text) {
+  const code = String(text == null ? '' : text).trim().toUpperCase();
+  return code === 'RM' ? 'MYR' : code;
+}
+
+function monthOf(date) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date.slice(0, 7) : '';
+}
+
+// RCP-2 part B: the most common receipt month; a tie goes to the later month.
+function claimMonth() {
+  const counts = new Map();
+  sheet.receipts.forEach((r) => {
+    const month = monthOf(r.date);
+    if (month) counts.set(month, (counts.get(month) || 0) + 1);
+  });
+  let best = '';
+  counts.forEach((count, month) => {
+    if (!best || count > counts.get(best) || (count === counts.get(best) && month > best)) best = month;
+  });
+  return best;
+}
+
+function monthName(month) {
+  return MONTHS[Number(month.slice(5, 7)) - 1] + ' ' + month.slice(0, 4);
+}
+
+function joinWords(words) {
+  if (words.length < 2) return words.join('');
+  return words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
+}
+
+function monthSpan(months) {
+  const sorted = Array.from(new Set(months)).sort();
+  const years = new Set(sorted.map((m) => m.slice(0, 4)));
+  if (years.size === 1) return joinWords(sorted.map((m) => MONTHS[Number(m.slice(5, 7)) - 1])) + ' ' + sorted[0].slice(0, 4);
+  return joinWords(sorted.map(monthName));
+}
+
+function receiptName(r) {
+  return r.vendor || r.description || r.name;
+}
+
+function defaultDescription(category) {
+  if (!category) return '';
+  const map = (claim.lists && claim.lists.descriptions) || {};
+  return map[category] || category;
+}
+
+// The flags of a row, in the ticket's order. `block` flags stop the row from being accepted; `look` flags
+// ask for a decision. `field` names the control a blocking flag marks as invalid.
+function flagsOf(r, conv) {
+  const flags = [];
+  if (!monthOf(r.date)) flags.push({ text: 'Date missing', kind: 'block', field: 'date' });
+  if (!r.category) flags.push({ text: 'Pick a category', kind: 'block', field: 'category' });
+  if (!/^[A-Z]{3}$/.test(normCurrency(r.currency))) flags.push({ text: 'Currency missing', kind: 'block', field: 'currency' });
+  if (!(r.amount > 0)) flags.push({ text: 'Amount missing', kind: 'block', field: 'amount' });
+  if (!r.description.trim()) flags.push({ text: 'Description missing: open the photo', kind: 'block', field: 'description' });
+  if (conv && conv.state === 'error') {
+    flags.push({ text: 'No Bank Indonesia rate for ' + normCurrency(r.currency), kind: 'block', field: 'currency', rate: true });
+  }
+  if (!r.country) flags.push({ text: 'Country not set', kind: 'look' });
+  const dup = duplicateOf(r);
+  if (dup) {
+    const number = sheet.receipts.indexOf(dup.other) + 1;
+    flags.push({ text: (dup.kind === 'file' ? 'Same photo as No. ' : 'Same date and amount as No. ') + number,
+      kind: 'look', dup: dup.kind, other: dup.other, number });
+  }
+  return flags;
+}
+
+// A possible duplicate of an earlier row (rows below never flag the rows above them).
+// The same file wins over a near match; a row the user confirmed as separate is never compared again.
+function duplicateOf(r) {
+  const index = sheet.receipts.indexOf(r);
+  if (r.separate || index < 0) return null;
+  const above = sheet.receipts.slice(0, index);
+  const same = above.find((o) => o.hash && o.hash === r.hash);
+  if (same) return { kind: 'file', other: same };
+  if (!monthOf(r.date) || r.amount == null) return null;
+  const near = above.find((o) => o.date === r.date && normCurrency(o.currency) === normCurrency(r.currency)
+    && o.amount != null && Math.abs(o.amount - r.amount) <= 0.005 + 1e-9);
+  return near ? { kind: 'near', other: near } : null;
+}
+
+function formatNumber(value, digits) {
+  return value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+// An original amount as printed: 2 decimals, whole numbers for IDR, JPY, KRW and VND.
+function displayAmount(amount, code) {
+  return formatNumber(amount, WHOLE_CURRENCIES.includes(code) ? 0 : 2);
+}
+
+// The flags that keep a row from being done: every blocking flag and an open duplicate flag.
+function problemsOf(flags) {
+  return flags.filter((f) => f.kind === 'block' || f.dup);
+}
+
+const RATE_ERROR = "Couldn't read this rate. Is the app server still running?";
+
+// A rate entry: state pending, ok or error; value (IDR per unit) and days when ok; detail and the HTTP status
+// (0 when the server was not reached) when it failed.
+function rateFor(currency, month) {
+  if (currency === 'IDR') return { state: 'ok', value: 1, days: null };
+  const key = currency + ':' + month;
+  let entry = sheet.rates.get(key);
+  if (!entry) {
+    entry = { state: 'pending', value: null, days: null, detail: '', status: 0 };
+    sheet.rates.set(key, entry);
+    const params = new URLSearchParams({ currency, year: month.slice(0, 4), month: String(Number(month.slice(5, 7))) });
+    fetch('/api/rates?' + params.toString())
+      .then(async (response) => {
+        const data = await response.json().catch(() => ({}));
+        entry.status = response.status;
+        if (!response.ok) {
+          entry.detail = (typeof data.detail === 'string' && data.detail) || RATE_ERROR;
+          entry.state = 'error';
+          return;
+        }
+        entry.value = Number(data.sell_rate_idr);
+        entry.days = data.days;
+        entry.state = Number.isFinite(entry.value) && entry.value > 0 ? 'ok' : 'error';
+        if (entry.state === 'error') entry.detail = RATE_ERROR;
+      })
+      .catch(() => { entry.state = 'error'; entry.detail = RATE_ERROR; entry.status = 0; })
+      .finally(render);
+  }
+  return entry;
+}
+
+// Drop a failed rate and ask for it again.
+function retryRate(currency, month) {
+  sheet.rates.delete(currency + ':' + month);
+  render();
+}
+
+// The currencies the rates block lists: SGD, each receipt's currency and the payout currency, SGD first.
+function rateCurrencies(month) {
+  const payout = $('payout_currency').value;
+  const codes = new Set();
+  if (!month) return [];
+  sheet.receipts.forEach((r) => {
+    const code = normCurrency(r.currency);
+    if (!/^[A-Z]{3}$/.test(code)) return;
+    const wanted = new Set(['SGD', code, payout]);
+    if (wanted.size > 1) wanted.forEach((c) => codes.add(c));
+  });
+  return Array.from(codes).sort((a, b) => (a === 'SGD' ? -1 : b === 'SGD' ? 1 : a < b ? -1 : a > b ? 1 : 0));
+}
+
+function rateRow(code, month) {
+  const entry = rateFor(code, month);
+  const sgd = rateFor('SGD', month);
+  const main = el('span', { className: 'main' });
+  const small = el('small');
+  if (entry.state === 'pending') {
+    main.textContent = 'reading Bank Indonesia…';
+    small.textContent = 'first lookup of a month: about 10 s';
+  } else if (entry.state === 'error') {
+    main.textContent = entry.detail;
+    if (entry.status !== 422) {
+      const retry = el('button', { type: 'button', text: 'Try again' });
+      retry.addEventListener('click', () => retryRate(code, month));
+      small.append(retry);
+    }
+  } else if (code === 'IDR') {
+    main.textContent = 'base currency';
+    small.textContent = sgd.state === 'ok' ? '10,000 IDR = ' + formatNumber(10000 / sgd.value, 4) + ' SGD' : ' ';
+  } else {
+    main.textContent = formatNumber(entry.value, 2) + ' IDR';
+    const days = 'max of ' + plural(entry.days, 'day');
+    if (code === 'SGD') small.textContent = 'per 1 SGD · ' + days;
+    else small.textContent = days + (sgd.state === 'ok'
+      ? ' · 1 ' + code + ' = ' + formatNumber(entry.value / sgd.value, 4) + ' SGD' : '');
+  }
+  return [el('dt', { text: code + ' ' + monthName(month), 'data-state': entry.state }), el('dd', { 'data-state': entry.state }, [main, small])];
+}
+
+function conversion(r, month) {
+  if (!month || !/^[A-Z]{3}$/.test(r.currency) || r.amount == null) return { state: 'incomplete', text: '–' };
+  let value = r.amount;
+  if (r.currency !== 'SGD') {
+    const source = rateFor(r.currency, month);
+    const target = rateFor('SGD', month);
+    if (source.state === 'error' || target.state === 'error') return { state: 'error', text: 'no rate' };
+    if (source.state === 'pending' || target.state === 'pending') return { state: 'pending', text: 'rate…' };
+    value = r.amount * source.value / target.value;
+  }
+  return { state: 'ok', value, text: formatNumber(value, 2) };
+}
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  Object.entries(attrs || {}).forEach(([name, value]) => {
+    if (name === 'text') node.textContent = value;
+    else if (name === 'className') node.className = value;
+    else node.setAttribute(name, value);
+  });
+  (children || []).forEach((child) => node.append(child));
+  return node;
+}
+
+function selectWith(emptyText, values, current) {
+  const select = el('select');
+  select.append(option('', emptyText));
+  values.forEach((value) => select.append(option(value)));
+  select.value = values.includes(current) ? current : '';
+  return select;
+}
+
+function buildRow(r) {
+  const tr = el('tr', { className: 'receipt joined' });
+  tr.addEventListener('animationend', () => tr.classList.remove('joined'));
+  tr.dataset.sha256 = r.hash;
+  const no = el('td', { className: 'no' });
+
+  const photo = el('button', { type: 'button', className: 'photo', 'aria-expanded': 'false' });
+  photo.append(r.documentPreview ? el('span', { className: 'doc', text: 'PDF' }) : el('img', { src: r.picture, alt: '' }));
+
+  const date = el('input', { type: 'date' });
+  date.value = r.date;
+  const country = selectWith('Not set', claim.countries, r.country);
+  const category = selectWith('Pick a category', claim.categories, r.category);
+  const flags = el('div', { className: 'flags' });
+  const currency = el('input', { type: 'text', className: 'currency', maxlength: '3', autocomplete: 'off', spellcheck: 'false' });
+  currency.value = r.currency;
+  const amount = el('input', { type: 'text', className: 'amount', inputmode: 'decimal', autocomplete: 'off' });
+  amount.value = r.amount == null ? '' : (r.amount > 0 ? formatAmount(r.amount, r.currency) : String(r.amount));
+  const sgdCell = el('td', { className: 'num sgd' });
+  const accept = el('button', { type: 'button', className: 'accept', text: 'Accept' });
+  const box = el('input', { type: 'checkbox' });
+  const remove = el('button', { type: 'button', className: 'remove', text: 'Remove' });
+
+  tr.append(no, el('td', {}, [photo]), el('td', {}, [date]), el('td', {}, [country]),
+    el('td', {}, [category, flags]), el('td', {}, [currency]), el('td', { className: 'num' }, [amount]),
+    sgdCell, el('td', { className: 'check' }, [accept, box, remove]));
+
+  // The detail row: picture, claim description, remarks, file name.
+  const preview = r.documentPreview
+    ? el('object', { type: 'application/pdf', data: r.picture })
+    : el('img', { src: r.picture });
+  const full = el('a', { href: r.picture, target: '_blank', rel: 'noopener', text: 'Open full size' });
+  const description = el('input', { type: 'text', autocomplete: 'off' });
+  description.value = r.description;
+  const remarks = el('textarea', { rows: '3' });
+  remarks.value = r.remarks;
+  const close = el('button', { type: 'button', text: 'Close' });
+  const dupHeading = el('strong');
+  const dupText = el('p');
+  const dupImg = el('img', { alt: '' });
+  const dupCaption = el('p', { className: 'file' });
+  const dupRemove = el('button', { type: 'button', text: 'Duplicate, remove this one' });
+  const dupKeep = el('button', { type: 'button', text: 'Not a duplicate, keep both' });
+  const dup = el('div', { className: 'dup' }, [dupHeading, dupText, dupCaption, dupRemove, dupKeep]);
+  dup.hidden = true;
+  const detail = el('tr', { className: 'detail' }, [el('td', { colspan: '9' }, [el('div', { className: 'detail-body' }, [
+    dup,
+    el('figure', {}, [preview, full]),
+    el('label', { className: 'field' }, [document.createTextNode('Claim description'), description]),
+    el('label', { className: 'field' }, [document.createTextNode('Remarks'), remarks]),
+    el('p', { className: 'file', text: 'File: ' + r.name }),
+    close,
+  ])])]);
+  detail.hidden = true;
+
+  const touched = () => { r.touched = true; };
+  const setOpen = (open) => {
+    detail.hidden = !open;
+    photo.setAttribute('aria-expanded', String(open));
+  };
+  photo.addEventListener('click', () => setOpen(detail.hidden));
+  close.addEventListener('click', () => { setOpen(false); photo.focus(); });
+  date.addEventListener('input', () => { r.date = date.value; touched(); render(); });
+  country.addEventListener('change', () => { r.country = country.value; touched(); render(); });
+  category.addEventListener('change', () => {
+    if (!r.description || r.description === defaultDescription(r.category)) {
+      r.description = defaultDescription(category.value);
+      description.value = r.description;
+    }
+    r.category = category.value;
+    touched();
+    render();
+  });
+  currency.addEventListener('input', () => {
+    const upper = currency.value.toUpperCase();
+    if (upper !== currency.value) currency.value = upper;
+    r.currency = normCurrency(upper);
+    touched();
+    render();
+  });
+  currency.addEventListener('change', () => { currency.value = r.currency; });
+  amount.addEventListener('input', () => { r.amount = parseAmount(amount.value); touched(); render(); });
+  amount.addEventListener('blur', () => {
+    if (r.amount != null && r.amount > 0) amount.value = formatAmount(r.amount, r.currency);
+  });
+  description.addEventListener('input', () => { r.description = description.value; touched(); render(); });
+  remarks.addEventListener('input', () => { r.remarks = remarks.value; touched(); });
+  box.addEventListener('change', () => { r.checked = box.checked; if (box.checked) r.separate = true; touched(); render(); });
+  dupRemove.addEventListener('click', () => removeReceipt(r));
+  dupKeep.addEventListener('click', () => keepSeparate(r));
+  remove.addEventListener('click', () => removeReceipt(r));
+  accept.addEventListener('click', () => acceptRow(r));
+  // A row never moves while focus is inside it: once focus leaves, settle the groups.
+  const leaving = (event) => {
+    const next = event.relatedTarget;
+    if (next && (tr.contains(next) || detail.contains(next))) return;
+    settleSoon();
+  };
+  tr.addEventListener('focusout', leaving);
+  detail.addEventListener('focusout', leaving);
+
+  r.els = { tr, detail, no, photo, date, country, category, currency, amount, flags, description, dup: { box: dup, heading: dupHeading, text: dupText, img: dupImg, caption: dupCaption }, sgdCell, accept, box, remove, preview };
+}
+
+function addReceipt(entry, data) {
+  const file = entry.file;
+  const amount = data.amount == null || data.amount === '' ? null : Number(data.amount);
+  const r = {
+    id: sheet.nextId++,
+    receiptId: data.receipt_id || '',
+    name: file.name,
+    hash: entry.hash,
+    date: data.date || '',
+    description: data.description || data.vendor || '',
+    country: data.country_of_booking || '',
+    currency: normCurrency(data.currency),
+    amount: Number.isFinite(amount) ? amount : null,
+    category: data.category || '',
+    remarks: data.remarks || '',
+    vendor: data.vendor || '',
+    picture: data.rendered_from_pdf ? data.image_url : URL.createObjectURL(file),
+    documentPreview: /\.pdf$/i.test(file.name) && !data.rendered_from_pdf,
+    checked: false,
+    touched: false,
+    placed: false,      // false until the first render has chosen a group
+    needsLook: false,   // sticky: the row sits under "Needs a look" until it is accepted
+    rateOnly: false,    // it moved up only because a rate was missing
+    separate: false,    // the user confirmed it is not a duplicate
+  };
+  buildRow(r);
+  sheet.receipts.push(r);
+}
+
+function placeRows(flagged, unflagged) {
+  const body = $('rows');
+  const wanted = [$('needsHead')];
+  flagged.forEach((r) => wanted.push(r.els.tr, r.els.detail));
+  wanted.push($('okHead'));
+  unflagged.forEach((r) => wanted.push(r.els.tr, r.els.detail));
+  const current = Array.from(body.children);
+  const same = current.length === wanted.length && current.every((node, i) => node === wanted[i]);
+  if (same) return;
+  const focused = document.activeElement;
+  wanted.forEach((node) => body.append(node));
+  if (focused && focused !== document.activeElement && document.contains(focused)) focused.focus();
+}
+
+function sheetMeta(month) {
+  const months = sheet.receipts.map((r) => monthOf(r.date)).filter(Boolean);
+  let text = plural(sheet.receipts.length, 'receipt');
+  if (months.length) text += ' dated ' + monthSpan(months);
+  text += '.';
+  if (month) text += ' Claim month ' + monthName(month) + CLAIM_MONTH_TAIL;
+  return text;
+}
+
+function allReadText(flaggedCount, readyCount) {
+  let text = 'All ' + plural(sheet.batchRead, 'receipt') + ' read.';
+  if (flaggedCount) text += ' ' + flaggedCount + (flaggedCount === 1 ? ' needs' : ' need') + ' a look at the top of the table.';
+  if (readyCount) text += ' Check ' + (flaggedCount ? 'the rest' : 'them') + ' against their photos, then accept ' + readyCount + ' unflagged.';
+  return text;
+}
+
+const DUPLICATE_TEXT = {
+  file: ['Same photo as No. ', 'This exact file is already on the claim. Remove it unless you meant to claim it twice.'],
+  near: ['Looks like No. ', 'Same date, currency and amount as a receipt already on the claim. Compare the photos and decide.'],
+};
+
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+// The box above the claim description in the detail row.
+function showDuplicate(r, flag) {
+  const d = r.els.dup;
+  d.box.hidden = !flag;
+  if (!flag) {
+    d.img.remove();  // no second picture in the detail row unless a duplicate needs comparing
+    return;
+  }
+  if (!d.img.isConnected) d.caption.before(d.img);
+  const other = flag.other;
+  const [heading, text] = DUPLICATE_TEXT[flag.dup];
+  setText(d.heading, heading + flag.number);
+  setText(d.text, text);
+  if (d.img.getAttribute('src') !== other.picture) d.img.src = other.picture;
+  d.img.alt = 'Receipt photo: ' + receiptName(other);
+  setText(d.caption, 'No. ' + flag.number + ' · ' + receiptName(other) + ' · ' + (other.date || 'no date') + ' · '
+    + (other.currency || '???') + ' ' + (other.amount == null ? '–' : displayAmount(other.amount, other.currency)));
+}
+
+function keepSeparate(r) {
+  const n = sheet.receipts.indexOf(r) + 1;
+  r.separate = true;
+  render();
+  setStatus('Kept No. ' + n + ' as a separate receipt.');
+  r.els.description.focus();
+}
+
+// The month, every row's conversion and every row's flags, as of now.
+function analyse() {
+  const month = claimMonth();
+  const converted = new Map(sheet.receipts.map((r) => [r, conversion(r, month)]));
+  const flagsMap = new Map(sheet.receipts.map((r) => [r, flagsOf(r, converted.get(r))]));
+  return { month, converted, flagsMap };
+}
+
+function hasFocus(r) {
+  return r.els.tr.contains(document.activeElement) || r.els.detail.contains(document.activeElement);
+}
+
+// Which rows sit under "Needs a look". A row never moves while the keyboard focus is inside it.
+function updateGroups(converted, flagsMap) {
+  sheet.receipts.forEach((r) => {
+    const fl = flagsMap.get(r);
+    if (!r.placed) {
+      r.placed = true;
+      r.needsLook = fl.length > 0;
+      r.rateOnly = fl.length > 0 && fl.every((f) => f.rate);
+      return;
+    }
+    if (hasFocus(r)) return;
+    if (r.needsLook) {
+      if (r.rateOnly && !r.touched && fl.length === 0 && converted.get(r).state === 'ok') {
+        r.needsLook = false;
+        r.rateOnly = false;
+      }
+    } else if (fl.some((f) => f.kind === 'block') || (fl.length > 0 && !r.checked && !r.touched)) {
+      r.needsLook = true;
+      r.rateOnly = fl.every((f) => f.rate);
+    }
+  });
+}
+
+// Re-render once focus has left a row, and not between a mouse press and its click.
+let pointerHeld = false;
+let settleWanted = false;
+function settleSoon() {
+  setTimeout(() => {
+    if (pointerHeld) settleWanted = true;
+    else render();
+  }, 0);
+}
+document.addEventListener('pointerdown', () => { pointerHeld = true; }, true);
+['pointerup', 'pointercancel'].forEach((name) => document.addEventListener(name, () => {
+  pointerHeld = false;
+  if (settleWanted) {
+    settleWanted = false;
+    setTimeout(render, 0);
+  }
+}, true));
+
+// The total of the unrounded converted amounts, the reimbursed line and the note under them.
+function renderTotals(month, converted, flagsMap) {
+  const receipts = sheet.receipts;
+  const states = receipts.map((r) => converted.get(r));
+  const total = states.reduce((sum, conv) => (conv.state === 'ok' ? sum + conv.value : sum), 0);
+  const figure = formatNumber(total, 2);
+  $('total').textContent = figure;
+  $('sheetTotal').textContent = 'TOTAL SGD ' + figure;
+
+  const payout = $('payout_currency').value;
+  $('payTotal').hidden = payout === 'SGD' || receipts.length === 0 || !month;
+  if (!$('payTotal').hidden) {
+    $('payLabel').textContent = 'REIMBURSED IN ' + payout;
+    const from = rateFor('SGD', month);
+    const to = rateFor(payout, month);
+    let text;
+    if (from.state === 'pending' || to.state === 'pending') text = 'rate…';
+    else if (from.state === 'error' || to.state === 'error') text = 'no rate';
+    else text = formatNumber(total * from.value / to.value, WHOLE_CURRENCIES.includes(payout) ? 0 : 2);
+    $('payValue').textContent = text;
+    $('payValue').toggleAttribute('data-pending', text === 'rate…');
+  }
+
+  const count = (state) => states.filter((conv) => conv.state === state).length;
+  const failed = count('error');
+  const incomplete = count('incomplete');
+  const pending = count('pending');
+  const open = receipts.filter((r) => !(r.checked && converted.get(r).state === 'ok'
+    && problemsOf(flagsMap.get(r)).length === 0)).length;
+  let note = '';
+  let kind = 'normal';
+  if (failed) { note = 'Excludes ' + plural(failed, 'receipt') + ' without a Bank Indonesia rate.'; kind = 'error'; }
+  else if (incomplete) { note = 'Excludes ' + plural(incomplete, 'receipt') + ' missing a date, currency or amount.'; kind = 'error'; }
+  else if (pending) note = 'Waiting for ' + plural(pending, 'conversion') + '.';
+  else if (receipts.length) {
+    note = plural(receipts.length, 'receipt') + ' · ' + (open ? open + ' still to check' : 'all checked · ready to download');
+  }
+  $('totalNote').textContent = note;
+  $('totalNote').dataset.kind = kind;
+}
+
+// The rate slip: heading and one line per receipt.
+// Only a line whose receipt has just arrived animates; a re-render rebuilds every line.
+const fedIds = new Set();
+function renderSlip(month, converted, flagsMap) {
+  const receipts = sheet.receipts;
+  $('slipMonth').textContent = month ? 'CLAIM · ' + monthName(month).toUpperCase() : 'CLAIM';
+  $('slipWho').textContent = ($('employee_name').value.trim() || 'EMPLOYEE').toUpperCase() + ' · '
+    + $('office').value + ' OFFICE';
+  $('slipEmpty').hidden = receipts.length > 0;
+  renderTotals(month, converted, flagsMap);
+  const codes = rateCurrencies(month);
+  $('rates').replaceChildren(...codes.flatMap((code) => rateRow(code, month)));
+  $('rates').hidden = codes.length === 0;
+  $('ratesEmpty').hidden = codes.length > 0;
+  let arrived = null;
+  $('lines').replaceChildren(...receipts.map((r, index) => {
+    const conv = converted.get(r);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date.slice(8) + '.' + r.date.slice(5, 7) : 'no date';
+    const code = normCurrency(r.currency);
+    const known = /^[A-Z]{3}$/.test(code);
+    const original = !known ? '???' : r.amount == null ? '–' : code + ' ' + displayAmount(r.amount, code);
+    const li = el('li', { 'data-state': conv.state }, [
+      el('span', { className: 'no', text: String(index + 1).padStart(2, '0') }),
+    ]);
+    if (!r.documentPreview) li.append(el('img', { src: r.picture, alt: '' }));
+    li.append(
+      el('div', { className: 'desc', text: receiptName(r) }),
+      el('div', { className: 'sub', text: date + ' · ' + (r.category || 'no category') }),
+      el('div', { className: 'value', text: conv.text }),
+      el('div', { className: 'orig', text: original }),
+    );
+    if (conv.state === 'error') li.append(el('div', { className: 'reason', text: 'No Bank Indonesia rate. Remove it or convert by hand.' }));
+    if (!fedIds.has(r.id)) {
+      fedIds.add(r.id);
+      li.classList.add('feed');
+      arrived = li;
+    }
+    return li;
+  }));
+  if (arrived) arrived.scrollIntoView({ block: 'nearest' });
+}
+
+// RCP-5 part C: the Download button builds the claim file on the server and saves it.
+const downloadState = { busy: false };
+
+function render() {
+  const receipts = sheet.receipts;
+  const count = receipts.length;
+  $('emptyState').hidden = count > 0;
+  $('sheet').hidden = count === 0;
+
+  const { month, converted, flagsMap } = analyse();
+  updateGroups(converted, flagsMap);
+  const flagged = receipts.filter((r) => r.needsLook);
+  const unflagged = receipts.filter((r) => !r.needsLook);
+  placeRows(flagged, unflagged);
+
+  receipts.forEach((r, index) => {
+    const n = index + 1;
+    const name = receiptName(r);
+    const e = r.els;
+    e.no.textContent = String(n).padStart(2, '0');
+    e.photo.setAttribute('aria-label', 'Photo and remarks, No. ' + n + ', ' + name);
+    e.date.setAttribute('aria-label', 'Date, No. ' + n);
+    e.country.setAttribute('aria-label', 'Country of booking, No. ' + n);
+    e.category.setAttribute('aria-label', 'Category, No. ' + n);
+    e.currency.setAttribute('aria-label', 'Currency, No. ' + n);
+    e.amount.setAttribute('aria-label', 'Amount, No. ' + n);
+    e.remove.setAttribute('aria-label', 'Remove No. ' + n + ', ' + name);
+    e.box.setAttribute('aria-label', 'Checked, No. ' + n + ', ' + name);
+    if (r.documentPreview) e.preview.setAttribute('aria-label', 'Receipt ' + name);
+    else e.preview.alt = 'Receipt photo: ' + name;
+    const conv = converted.get(r);
+    const fl = flagsMap.get(r);
+    const blocked = fl.some((f) => f.kind === 'block');
+    e.sgdCell.textContent = conv.text;
+    e.sgdCell.dataset.state = conv.state;
+    const flagText = fl.map((f) => f.text).join(' · ');
+    if (e.flags.textContent !== flagText) e.flags.textContent = flagText;
+    if (fl.length) e.flags.dataset.kind = blocked ? 'block' : 'look';
+    else delete e.flags.dataset.kind;
+    ['date', 'category', 'currency', 'amount', 'description'].forEach((field) => {
+      if (fl.some((f) => f.field === field)) e[field].setAttribute('aria-invalid', 'true');
+      else e[field].removeAttribute('aria-invalid');
+    });
+    showDuplicate(r, fl.find((f) => f.dup));
+    const onlyDuplicate = fl.length > 0 && fl.every((f) => f.dup);
+    e.accept.hidden = !r.needsLook;
+    e.accept.textContent = onlyDuplicate ? 'Keep both' : 'Accept';
+    e.accept.setAttribute('aria-label', e.accept.textContent + ', No. ' + n);
+    e.accept.disabled = blocked || conv.state !== 'ok';
+    e.box.hidden = r.needsLook;
+    e.box.checked = r.checked && problemsOf(fl).length === 0;
+    e.box.disabled = blocked || conv.state !== 'ok';
+  });
+
+  $('needsHead').hidden = flagged.length === 0;
+  $('needsTitle').textContent = 'Needs a look · ' + flagged.length;
+  $('okHead').hidden = !(flagged.length && unflagged.length);
+  $('okTitle').textContent = 'No issues found · ' + unflagged.length;
+  $('okHint').textContent = unflagged.filter((r) => r.checked).length + ' of ' + unflagged.length + ' checked';
+
+  const ready = unflagged.filter((r) => !r.checked && converted.get(r).state === 'ok' && flagsMap.get(r).length === 0);
+  const accept = $('acceptAllBtn');
+  accept.hidden = ready.length === 0;
+  accept.textContent = 'Accept ' + ready.length + ' unflagged';
+
+  $('sheetMeta').textContent = count ? sheetMeta(month) : '';
+
+  const reading = sheet.queue.some((q) => q.state !== 'failed');
+  const failed = sheet.queue.filter((q) => q.state === 'failed').length;
+  const open = receipts.filter((r) => !(r.checked && converted.get(r).state === 'ok' && problemsOf(flagsMap.get(r)).length === 0)).length;
+  let labelText;
+  let enabled = false;
+  if (count === 0) labelText = 'Download claim';
+  else if (reading) labelText = 'Reading receipts…';
+  else if (failed) labelText = failed + ' unread: retry or remove';
+  else if (open) labelText = open + ' to check';
+  else { labelText = 'Download · ' + plural(count, 'receipt'); enabled = true; }
+  if (downloadState.busy) { labelText = 'Building claim…'; enabled = false; }
+  $('downloadLabel').textContent = labelText;
+  $('downloadBtn').disabled = !enabled;
+
+  renderSlip(month, converted, flagsMap);
+
+  if (statusState.mode === 'allRead') setStatus(allReadText(flagged.length, ready.length), false, { mode: 'allRead' });
+}
+
+// Reading queue
+
+async function sha256(file) {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function renderQueue() {
+  const list = $('queue');
+  list.hidden = sheet.queue.length === 0;
+  list.replaceChildren(...sheet.queue.map((entry) => {
+    const li = el('li', { className: entry.state }, [
+      el('span', { className: 'name', text: entry.file.name }),
+      el('span', { className: 'state', text: { waiting: 'waiting', reading: 'reading…', failed: "couldn't read" }[entry.state] }),
+    ]);
+    if (entry.state === 'failed') {
+      li.title = entry.detail;
+      const retry = el('button', { type: 'button', text: 'Retry', 'aria-label': 'Retry ' + entry.file.name });
+      const drop = el('button', { type: 'button', text: 'Remove', 'aria-label': 'Remove ' + entry.file.name });
+      retry.addEventListener('click', () => { entry.state = 'waiting'; queueChanged(); });
+      drop.addEventListener('click', () => { sheet.queue.splice(sheet.queue.indexOf(entry), 1); queueChanged(); });
+      li.append(retry, drop);
+    }
+    return li;
+  }));
+}
+
+function readStatus() {
+  const active = sheet.queue.filter((q) => q.state !== 'failed').length;
+  const failed = sheet.queue.filter((q) => q.state === 'failed');
+  if (active) {
+    const text = sheet.notice || ('Reading ' + plural(active, 'receipt') + '… about 8 seconds each, ' + READERS
+      + ' at a time. Each one joins the table once read.');
+    setStatus(text, Boolean(sheet.notice), { progress: true });
+    return;
+  }
+  sheet.notice = '';
+  if (failed.length) {
+    setStatus(plural(failed.length, 'receipt') + " couldn't be read: " + failed[0].detail, true);
+  } else if (sheet.batchRead) {
+    statusState.mode = 'allRead';
+  }
+}
+
+function queueChanged() {
+  pump();
+  renderQueue();
+  readStatus();
+  render();
+}
+
+function pump() {
+  let reading = sheet.queue.filter((q) => q.state === 'reading').length;
+  sheet.queue.forEach((entry) => {
+    if (reading < READERS && entry.state === 'waiting') {
+      reading += 1;
+      readEntry(entry);
+    }
+  });
+}
+
+async function readEntry(entry) {
+  entry.state = 'reading';
   try {
+    entry.hash = await entry.hashed;
+    const body = new FormData();
+    body.append('file', entry.file);
     const response = await fetch('/api/extract', { method: 'POST', body });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) return { name: file.name, error: data.detail || ('Error ' + response.status) };
-    return data;
+    if (!response.ok) throw { detail: data.detail };
+    await listsReady;
+    addReceipt(entry, data);
+    sheet.queue.splice(sheet.queue.indexOf(entry), 1);
+    sheet.batchRead += 1;
   } catch (err) {
-    return { name: file.name, error: 'The app did not answer.' };
+    entry.state = 'failed';
+    entry.detail = (err && typeof err.detail === 'string' && err.detail) || READ_ERROR;
+  }
+  queueChanged();
+}
+
+function addFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  if (!sheet.queue.some((q) => q.state !== 'failed')) sheet.batchRead = 0;
+  const room = Math.max(0, MAX_ROWS - sheet.receipts.length - sheet.queue.length);
+  const taken = files.slice(0, room);
+  const left = files.length - taken.length;
+  taken.forEach((file) => sheet.queue.push({ file, state: 'waiting', detail: '', hash: '', hashed: sha256(file) }));
+  sheet.notice = left ? 'The claim template holds ' + MAX_ROWS + ' receipts; ' + plural(left, 'file') + ' left out.' : '';
+  queueChanged();
+  if (left && !taken.length) setStatus(sheet.notice, true);
+}
+
+// Checking, removing, undo
+
+function acceptUnflagged() {
+  const { converted, flagsMap } = analyse();
+  const ready = sheet.receipts.filter((r) => !r.needsLook && flagsMap.get(r).length === 0 && !r.checked
+    && converted.get(r).state === 'ok');
+  ready.forEach((r) => { r.checked = true; });
+  render();
+  const unchecked = sheet.receipts.filter((r) => !r.checked).length;
+  setStatus('Accepted ' + plural(ready.length, 'receipt') + '.' + (unchecked === 0
+    ? ' Every receipt is checked; download when ready.'
+    : ' ' + unchecked + ' still ' + (unchecked === 1 ? 'needs' : 'need') + ' a look at the top of the table.'));
+  if (unchecked) $('sheetHeading').focus();
+  else $('downloadBtn').focus();
+}
+
+// Focus the next row under "Needs a look": its Accept button, else its first invalid field, else its photo button.
+function focusRow(r) {
+  const e = r.els;
+  if (!e.accept.disabled) { e.accept.focus(); return; }
+  const invalid = ['date', 'category', 'currency', 'amount'].find((key) => e[key].getAttribute('aria-invalid') === 'true');
+  if (invalid) e[invalid].focus();
+  else if (!e.detail.hidden && e.description.getAttribute('aria-invalid') === 'true') e.description.focus();
+  else e.photo.focus();
+}
+
+function acceptRow(r) {
+  const index = sheet.receipts.indexOf(r);
+  r.checked = true;
+  r.touched = true;
+  r.separate = true;
+  r.needsLook = false;
+  r.rateOnly = false;
+  render();
+  setStatus('No. ' + (index + 1) + ' accepted.');
+  const needs = sheet.receipts.filter((x) => x.needsLook);
+  const next = needs.find((x) => sheet.receipts.indexOf(x) > index) || needs[0];
+  if (next) focusRow(next);
+  else if (!$('acceptAllBtn').hidden) $('acceptAllBtn').focus();
+  else $('sheetHeading').focus();
+}
+
+function focusRemoveAt(index) {
+  const r = sheet.receipts[index] || sheet.receipts[index - 1];
+  if (r) r.els.remove.focus();
+  else $('fileInput').focus();
+}
+
+function removeReceipt(r) {
+  const index = sheet.receipts.indexOf(r);
+  if (index < 0) return;
+  const name = receiptName(r);
+  sheet.receipts.splice(index, 1);
+  r.els.tr.remove();
+  r.els.detail.remove();
+  sheet.lastRemoved = { r, index };
+  render();
+  const later = index < sheet.receipts.length;
+  setStatus('Removed No. ' + (index + 1) + ', ' + name + '.' + (later ? ' Later receipts moved up.' : ''), false,
+    { undo: undoRemove });
+  focusRemoveAt(index);
+}
+
+function undoRemove() {
+  const removed = sheet.lastRemoved;
+  if (!removed) return;
+  sheet.lastRemoved = null;
+  const index = Math.min(removed.index, sheet.receipts.length);
+  sheet.receipts.splice(index, 0, removed.r);
+  render();
+  setStatus('Restored No. ' + (index + 1) + ', ' + receiptName(removed.r) + '.');
+  removed.r.els.remove.focus();
+}
+
+['employee_name', 'office', 'payout_currency'].forEach((id) => $(id).addEventListener(id === 'employee_name' ? 'input' : 'change', render));
+
+function claimRequest(month) {
+  const text = (id) => $(id).value.trim();
+  const orNull = (id) => text(id) || null;
+  const shared = {
+    client: orNull('client'),
+    project: orNull('project'),
+    project_code: orNull('project_code'),
+    chargeable: orNull('chargeable'),
+    chargeable_other_entity: $('otherWrap').hidden ? null : orNull('chargeable_other_entity'),
+  };
+  return {
+    employee_name: text('employee_name'),
+    office: $('office').value,
+    claim_month: month,
+    target_currency: 'SGD',
+    payout_currency: $('payout_currency').value,
+    validated_by: text('validated_by'),
+    business_director: orNull('business_director'),
+    director: orNull('director'),
+    items: sheet.receipts.map((r) => Object.assign({
+      receipt_id: r.receiptId,
+      receipt_date: r.date,
+      description: r.description.trim(),
+      country_of_booking: r.country,
+      actual_currency: normCurrency(r.currency),
+      amount_actual: r.amount,
+      category: r.category,
+      remarks: r.remarks.trim() || null,
+    }, shared)),
+  };
+}
+
+// The file name the server chose: RFC 5987 `filename*` first, then `filename`, else claim.xlsx.
+function downloadName(disposition) {
+  const value = disposition || '';
+  const extended = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(value);
+  if (extended) {
+    try { return decodeURIComponent(extended[1].trim()); } catch (error) { /* fall through */ }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(value);
+  return plain ? plain[1].trim() : 'claim.xlsx';
+}
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function downloadClaim() {
+  if (downloadState.busy) return;
+  if (!$('employee_name').value.trim()) {
+    $('employee_name').setAttribute('aria-invalid', 'true');
+    $('employee_name').focus();
+    setStatus('Add your name in the header before downloading.', true);
+    return;
+  }
+  const month = claimMonth();
+  if (!month) {
+    setStatus('Add the receipt dates first: the claim month comes from them.', true);
+    return;
+  }
+  const request = claimRequest(month);
+  downloadState.busy = true;
+  $('downloadBtn').setAttribute('aria-busy', 'true');
+  setStatus('Building the claim file for ' + plural(request.items.length, 'receipt') + '…', false,
+    { progress: true, progressLabel: 'Building claim file' });
+  render();
+  try {
+    const response = await fetch('/api/claims', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+    if (response.ok) {
+      const name = downloadName(response.headers.get('Content-Disposition'));
+      try {
+        saveBlob(await response.blob(), name);
+      } catch (error) {
+        setStatus("Couldn't save the claim file: the download was cut off", true);
+        return;
+      }
+      setStatus('Downloaded ' + name + '. The claim stays here if you need to change something and download again.');
+    } else {
+      let detail = response.statusText;
+      try {
+        const body = await response.json();
+        if (typeof body.detail === 'string') detail = body.detail;
+      } catch (error) { /* keep the status text */ }
+      setStatus("Couldn't build the claim file: " + detail, true);
+    }
+  } catch (error) {
+    setStatus("Couldn't build the claim file: the app server did not answer", true);
+  } finally {
+    downloadState.busy = false;
+    $('downloadBtn').removeAttribute('aria-busy');
+    render();
+    if (!$('downloadBtn').disabled) $('downloadBtn').focus();
   }
 }
 
-async function readAll(fileList) {
-  const files = Array.from(fileList);
-  for (let i = 0; i < files.length; i += 1) {
-    statusLine.textContent = 'Reading ' + (i + 1) + ' of ' + files.length + ': ' + files[i].name;
-    addRow(await readOne(files[i]));
-  }
-  statusLine.textContent = files.length ? 'Read ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '.' : '';
-  picker.value = '';
-}
+$('downloadBtn').addEventListener('click', downloadClaim);
+$('employee_name').addEventListener('input', () => $('employee_name').removeAttribute('aria-invalid'));
 
-picker.addEventListener('change', () => readAll(picker.files));
+const drop = $('drop');
+const picker = $('fileInput');
+picker.addEventListener('change', () => { addFiles(picker.files); picker.value = ''; });
+$('chooseBtn').addEventListener('click', () => picker.click());
+$('acceptAllBtn').addEventListener('click', acceptUnflagged);
 ['dragenter', 'dragover'].forEach((name) => drop.addEventListener(name, (event) => {
   event.preventDefault();
   drop.classList.add('over');
@@ -125,7 +1420,8 @@ picker.addEventListener('change', () => readAll(picker.files));
   event.preventDefault();
   drop.classList.remove('over');
 }));
-drop.addEventListener('drop', (event) => readAll(event.dataTransfer.files));
+drop.addEventListener('drop', (event) => addFiles(event.dataTransfer.files));
+render();
 
 fetch('/api/health').then((r) => r.json()).then((h) => {
   const pill = document.getElementById('health');
@@ -136,6 +1432,19 @@ fetch('/api/health').then((r) => r.json()).then((h) => {
   pill.textContent = 'App not reachable';
   pill.className = 'pill bad';
 });
+
+// RCP-6: from 1280px the header band is sticky; the slip and the table header stick below it.
+// A band taller than 132px stops being sticky, so it never eats the screen.
+const bandBox = document.querySelector('header');
+function syncBar() {
+  const sticky = window.innerWidth >= 1280 && bandBox.offsetHeight <= 132;
+  document.documentElement.style.setProperty('--bar-h', sticky ? bandBox.offsetHeight + 'px' : '0px');
+  if (sticky) delete bandBox.dataset.sticky;
+  else bandBox.dataset.sticky = 'off';
+}
+syncBar();
+new ResizeObserver(syncBar).observe(bandBox);
+window.addEventListener('resize', syncBar);
 </script>
 </body>
 </html>
