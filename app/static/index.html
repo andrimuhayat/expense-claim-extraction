@@ -459,7 +459,12 @@ function buildDetail(row, el) {
   const close = button('Close', () => { row.open = false; render(); el.photo.focus(); });
   const fields = document.createElement('div');
   fields.className = 'detail-fields';
-  fields.append(labelled('Claim description', el.desc), labelled('Remarks', remarks), file, close);
+  el.dupe = document.createElement('div');
+  el.dupe.className = 'dupe';
+  el.dupe.setAttribute('role', 'group');
+  el.dupe.setAttribute('aria-labelledby', 'dupe-' + row.id);
+  el.dupe.hidden = true;
+  fields.append(el.dupe, labelled('Claim description', el.desc), labelled('Remarks', remarks), file, close);
   td.append(preview, full, fields);
   el.detail.append(td);
 }
@@ -480,7 +485,61 @@ function rowFlags(row) {
     block('rate', 'No Bank Indonesia rate for ' + (own ? row.currency : 'SGD'));
   }
   if (!row.country) flags.push({ rule: 'country', kind: 'look', text: 'Country not set' });
+  const dupe = !row.confirmed && duplicateOf(row);
+  if (dupe) flags.push({ rule: 'dupe', kind: 'look', ...dupe });
   return flags;
+}
+
+// Compares a row with the rows above it only: the first same file wins, then the first near match.
+function duplicateOf(row) {
+  const earlier = claim.rows.slice(0, Math.max(0, claim.rows.indexOf(row)));
+  const no = (other) => claim.rows.indexOf(other) + 1;
+  let other = row.sha256 && earlier.find((r) => r.sha256 === row.sha256);
+  if (other) return { match: 'file', other, text: 'Same photo as No. ' + no(other) };
+  other = row.date && row.amount != null && earlier.find((r) => r.date === row.date
+    && normalizeCurrency(r.currency) === normalizeCurrency(row.currency) && r.amount != null
+    && Math.abs(r.amount - row.amount) <= 0.005);
+  if (other) return { match: 'near', other, text: 'Same date and amount as No. ' + no(other) };
+  return null;
+}
+
+const DUPE_TEXT = {
+  file: 'This exact file is already on the claim. Remove it unless you meant to claim it twice.',
+  near: 'Same date, currency and amount as a receipt already on the claim. Compare the photos and decide.',
+};
+
+function showDupe(row, flags) {
+  const el = row.el, dupe = flags.find((f) => f.rule === 'dupe');
+  el.dupe.hidden = !dupe;
+  if (!dupe) return;
+  const other = dupe.other, n = claim.rows.indexOf(other) + 1, name = receiptName(other);
+  const code = normalizeCurrency(other.currency);
+  const line = ['No. ' + n, name, other.date, code + ' ' + (other.amount == null ? '–' : formatAmount(other.amount, code))].join(' · ');
+  const heading = (dupe.match === 'file' ? 'Same photo as No. ' : 'Looks like No. ') + n;
+  if (el.dupe.dataset.key === heading + line) return;  // rebuild only on change, so a focused button keeps focus
+  el.dupe.dataset.key = heading + line;
+  const h = document.createElement('h3');
+  h.id = 'dupe-' + row.id;
+  h.textContent = heading;
+  const text = document.createElement('p');
+  text.textContent = DUPE_TEXT[dupe.match];
+  const picture = [];
+  if (!other.isPdfDoc) {
+    picture.push(document.createElement('img'));
+    picture[0].src = other.picture;
+    picture[0].alt = 'Receipt photo: ' + name;
+  }
+  const lineEl = document.createElement('p');
+  lineEl.textContent = line;
+  el.dupe.replaceChildren(h, text, ...picture, lineEl,
+    button('Duplicate, remove this one', () => removeRow(claim.rows.indexOf(row))),
+    button('Not a duplicate, keep both', () => {
+      row.confirmed = true;
+      claim.statusKind = 'other';
+      render();
+      setStatus('Kept No. ' + (claim.rows.indexOf(row) + 1) + ' as a separate receipt.');
+      el.desc.focus();
+    }));
 }
 
 function showFlags(row, flags) {
@@ -666,7 +725,10 @@ function buildRow(row) {
   [el.date, el.category, el.currency, el.amount].forEach((f) => f.setAttribute('aria-describedby', el.flags.id));
   el.sgd = document.createElement('td');
   el.sgd.className = 'sgd num';
-  el.check = control('input', 'check', row, (c) => { row.checked = c.checked; });
+  el.check = control('input', 'check', row, (c) => {
+    row.checked = c.checked;
+    if (c.checked) row.confirmed = true;
+  });
   el.check.type = 'checkbox';
   el.accept = button('Accept', () => acceptRow(row));
   el.remove = button('×', () => removeRow(claim.rows.indexOf(row)));
@@ -731,6 +793,7 @@ function render() {
     el.check.disabled = blocks(flags) || cell.state !== 'ok';
     row.el.sgd.textContent = cell.text;
     showFlags(row, flags);
+    showDupe(row, flags);
     return cell;
   });
   claim.cells = cells;

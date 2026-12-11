@@ -23,7 +23,8 @@ def test_three_receipts_join_numbered_with_fields(claim_page):
                 ("receipt-01-cafe-myr.png", "receipt-02-taxi-idr.png", "receipt-03-software-usd.png")])
     rows = p.locator("#sheet tr.receipt")
     expect(rows).to_have_count(3)
-    expect(rows.locator("td.no")).to_have_text(["01", "02", "03"])
+    # RCP-4 ticket lines 46, 51 and 68: Nos. 2 and 3 are near duplicates of No. 1, so they sit first, under "Needs a look".
+    expect(rows.locator("td.no")).to_have_text(["02", "03", "01"])
     for i in range(3):
         r = rows.nth(i)
         expect(r.locator("input[type=date]")).to_have_value("2026-10-05")
@@ -35,7 +36,8 @@ def test_three_receipts_join_numbered_with_fields(claim_page):
     expect(p.get_by_role("heading", name="Nothing on the claim yet")).to_be_hidden()
     expect(p.locator("#queue")).to_be_hidden()
     expect(p.locator("#status")).to_have_text(
-        "All 3 receipts read. Check them against their photos, then accept 3 unflagged.")
+        "All 3 receipts read. 2 need a look at the top of the table. "
+        "Check the rest against their photos, then accept 1 unflagged.")
 
 
 def test_drop_zone_takes_many_images_and_pdfs(claim_page):
@@ -256,11 +258,13 @@ def test_detail_row_opens_and_closes(claim_page):
     expect(detail).to_have_count(1)
     expect(detail.locator("td")).to_have_attribute("colspan", "9")
     expect(detail.get_by_role("link", name="Open full size")).to_have_attribute("target", "_blank")
-    expect(detail.locator("img")).to_have_attribute("alt", "Receipt photo: Shop")
+    # RCP-4 ticket lines 51 and 58: the first row shown is No. 2, a near duplicate, so its detail row also
+    # holds the duplicate box with No. 1's picture after its own photo; line 68 puts it first.
+    expect(detail.locator("img").first).to_have_attribute("alt", "Receipt photo: Shop")
     remarks = detail.get_by_label("Remarks")
     expect(remarks).to_have_attribute("rows", "3")
     expect(remarks).to_have_value("Lunch at Shop")
-    expect(detail).to_contain_text("File: r0.png")
+    expect(detail).to_contain_text("File: r1.png")
     photos.nth(1).click()
     expect(p.locator("#sheet tr.detail")).to_have_count(2)
     detail.first.get_by_role("button", name="Close").click()
@@ -318,18 +322,20 @@ def test_accept_unflagged_checks_rows_and_enables_download(claim_page):
     cp = claim_page()
     p = cp.page
     cp.add_receipts(3)
-    expect(p.locator("#acceptAllBtn")).to_have_text("Accept 3 unflagged")
+    # RCP-4 ticket lines 51, 88 and 89: Nos. 2 and 3 are near duplicates of No. 1, so "Accept N unflagged"
+    # skips them and Download stays disabled until they are accepted.
+    expect(p.locator("#acceptAllBtn")).to_have_text("Accept 1 unflagged")
     expect(p.locator("#downloadBtn")).to_be_disabled()
     expect(p.locator("#downloadLabel")).to_have_text("3 to check")
     p.click("#acceptAllBtn")
     expect(p.locator("#acceptAllBtn")).to_be_hidden()
-    expect(p.locator("tbody.clean .hint")).to_have_text("3 of 3 checked")
-    expect(p.locator("tbody.clean tr.group")).to_be_hidden()
-    expect(p.locator("#sheet tr.receipt input.check:checked")).to_have_count(3)
-    expect(p.locator("#downloadBtn")).to_be_enabled()
-    expect(p.locator("#downloadLabel")).to_have_text("Download · 3 receipts")
-    expect(p.locator("#status")).to_have_text("Accepted 3 receipts. Every receipt is checked; download when ready.")
-    assert p.evaluate("document.activeElement.id") == "downloadBtn"
+    expect(p.locator("tbody.clean .hint")).to_have_text("1 of 1 checked")
+    expect(p.locator("tbody.clean tr.group")).to_be_visible()
+    expect(p.locator("#sheet tr.receipt input.check:checked")).to_have_count(1)
+    expect(p.locator("#downloadBtn")).to_be_disabled()
+    expect(p.locator("#downloadLabel")).to_have_text("2 to check")
+    expect(p.locator("#status")).to_have_text("Accepted 1 receipt. 2 still need a look at the top of the table.")
+    assert p.evaluate("document.activeElement.tagName") == "H2"
 
 
 def test_download_label_table(claim_page):
@@ -394,15 +400,17 @@ def test_flagged_rows_sit_under_needs_a_look(claim_page):
     p = cp.page
     cp.add_receipts(3)
     p.evaluate("rowFlags = (row) => (row.fileName === 'r1.png' ? ['test flag'] : []); render()")
-    expect(p.locator("tbody.needs tr.receipt td.no")).to_have_text(["02"])
-    expect(p.locator("tbody.needs tr.group")).to_contain_text("Needs a look · 1")
+    # RCP-4 ticket lines 41, 51, 68 and 71: Nos. 2 and 3 arrived as near duplicates of No. 1, so both went
+    # under "Needs a look" and stay there until accepted.
+    expect(p.locator("tbody.needs tr.receipt td.no")).to_have_text(["02", "03"])
+    expect(p.locator("tbody.needs tr.group")).to_contain_text("Needs a look · 2")
     expect(p.locator("tbody.needs tr.group")).to_contain_text("Fix what is red, compare possible duplicates, then accept.")
     expect(p.locator("tbody.clean tr.group")).to_be_visible()
-    expect(p.locator("tbody.clean tr.group")).to_contain_text("No issues found · 2")
-    expect(p.locator("tbody.clean tr.receipt td.no")).to_have_text(["01", "03"])
-    expect(p.locator("#acceptAllBtn")).to_have_text("Accept 2 unflagged")
+    expect(p.locator("tbody.clean tr.group")).to_contain_text("No issues found · 1")
+    expect(p.locator("tbody.clean tr.receipt td.no")).to_have_text(["01"])
+    expect(p.locator("#acceptAllBtn")).to_have_text("Accept 1 unflagged")
     p.click("#acceptAllBtn")
-    expect(p.locator("#status")).to_have_text("Accepted 2 receipts. 1 still needs a look at the top of the table.")
+    expect(p.locator("#status")).to_have_text("Accepted 1 receipt. 2 still need a look at the top of the table.")
     assert p.evaluate("document.activeElement.tagName") == "H2"
     assert p.evaluate("readingStatusText({active: 0, failed: 0, total: 3, needsLook: 2, ready: 1}).text") == (
         "All 3 receipts read. 2 need a look at the top of the table. "
@@ -430,12 +438,13 @@ def test_remove_renumbers_and_undo_restores(claim_page):
     p = cp.page
     cp.add_receipts(3)
     p.get_by_role("button", name="Remove No. 2, Shop").click()
-    expect(p.locator("#sheet tr.receipt td.no")).to_have_text(["01", "02"])
+    # RCP-4 ticket lines 46, 51 and 68: the near duplicates of No. 1 sit first, under "Needs a look".
+    expect(p.locator("#sheet tr.receipt td.no")).to_have_text(["02", "01"])
     expect(p.locator("#status")).to_contain_text("Removed No. 2, Shop. Later receipts moved up.")
     assert p.evaluate("claim.rows.map(r => r.fileName)") == ["r0.png", "r2.png"]
     assert focused_label(p) == "Remove No. 2, Shop"
     p.locator("#status").get_by_role("button", name="Undo").click()
-    expect(p.locator("#sheet tr.receipt td.no")).to_have_text(["01", "02", "03"])
+    expect(p.locator("#sheet tr.receipt td.no")).to_have_text(["02", "03", "01"])
     expect(p.locator("#status")).to_have_text("Restored No. 2, Shop.")
     assert p.evaluate("claim.rows.map(r => r.fileName)") == ["r0.png", "r1.png", "r2.png"]
     assert focused_label(p) == "Remove No. 2, Shop"

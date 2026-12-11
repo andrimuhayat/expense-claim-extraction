@@ -153,3 +153,86 @@ def test_failed_sgd_rate_names_sgd(claim_page):
     expect(p.locator("#sheet tr.receipt p.flags")).to_have_text("No Bank Indonesia rate for SGD")
     entry = p.evaluate("claim.rates.get('SGD:2026-10')")
     assert (entry["httpStatus"], entry["detail"]) == (502, "no rate")
+
+
+def test_same_file_and_near_match_duplicates(claim_page):
+    cp = claim_page(extract=lambda i: (200, {**SHOP, "amount": 10 + i}))
+    p = cp.page
+    same = {"name": "r.png", "mimeType": "image/png", "buffer": b"same-photo"}
+    cp.choose(same, same)
+    p.locator("#sheet tr.receipt").nth(1).wait_for()
+    expect(p.locator("tbody.needs tr.receipt td.no")).to_have_text(["02"])
+    expect(p.locator("tbody.needs tr.receipt p.flags")).to_have_text("Same photo as No. 1")
+    expect(p.locator("tbody.clean tr.receipt p.flags")).to_have_text("")
+    expect(p.get_by_role("button", name="Keep both, No. 2")).to_have_text("Keep both")
+
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(2)
+    expect(p.locator("tbody.needs tr.receipt p.flags")).to_have_text("Same date and amount as No. 1")
+
+
+def test_keep_both_clears_the_duplicate(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(2)
+    p.get_by_role("button", name="Photo and remarks, No. 2, Shop").click()
+    box = p.locator("#sheet tr.detail .dupe")
+    expect(box.get_by_role("heading")).to_have_text("Looks like No. 1")
+    expect(box).to_contain_text("Same date, currency and amount as a receipt already on the claim. "
+                                "Compare the photos and decide.")
+    expect(box).to_contain_text("No. 1 · Shop · 2026-10-05 · MYR 12.50")
+    expect(box.get_by_role("img")).to_have_attribute("alt", "Receipt photo: Shop")
+    box.get_by_role("button", name="Not a duplicate, keep both").click()
+    expect(p.locator("tbody.needs tr.receipt p.flags")).to_have_text("")
+    expect(p.locator("#status")).to_have_text("Kept No. 2 as a separate receipt.")
+    expect(box).to_be_hidden()
+    assert p.evaluate("document.activeElement === document.querySelector('#sheet tr.detail input')")
+
+
+def test_remove_duplicate_keeps_the_first(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(2)
+    p.get_by_role("button", name="Photo and remarks, No. 2, Shop").click()
+    p.get_by_role("button", name="Duplicate, remove this one").click()
+    expect(p.locator("#sheet tr.receipt")).to_have_count(1)
+    assert p.evaluate("claim.rows[0].fileName") == "r0.png"
+
+
+def test_same_photo_box_text(claim_page):
+    cp = claim_page(extract=lambda i: (200, {**SHOP, "amount": 10 + i}))
+    p = cp.page
+    same = {"name": "r.png", "mimeType": "image/png", "buffer": b"same-photo"}
+    cp.choose(same, same)
+    p.locator("#sheet tr.receipt").nth(1).wait_for()
+    p.get_by_role("button", name="Photo and remarks, No. 2, Shop").click()
+    box = p.locator("#sheet tr.detail .dupe")
+    expect(box.get_by_role("heading")).to_have_text("Same photo as No. 1")
+    expect(box).to_contain_text("This exact file is already on the claim. Remove it unless you meant to claim it twice.")
+
+
+def test_removing_the_earlier_receipt_clears_the_flag(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(2)
+    p.get_by_role("button", name="Remove No. 1, Shop").click()
+    expect(p.locator("tbody.needs tr.receipt p.flags")).to_have_text("")
+    expect(p.get_by_role("button", name="Accept, No. 1")).to_be_enabled()
+
+
+def test_ticking_clears_a_duplicate_on_a_checked_row(claim_page):
+    cp = claim_page(extract=lambda i: (200, SHOP if i == 0 else {**SHOP, "amount": 20}))
+    p = cp.page
+    cp.add_receipts(2)
+    p.click("#acceptAllBtn")
+    second = p.locator("tbody.clean tr.receipt").nth(1)
+    second.locator("input.amount").fill("12.50")
+    p.locator("#employee_name").focus()
+    expect(second.locator("p.flags")).to_have_text("Same date and amount as No. 1")
+    expect(p.locator("tbody.clean tr.receipt")).to_have_count(2)
+    expect(second.locator("input.check")).not_to_be_checked()
+    expect(p.locator("#downloadBtn")).to_be_disabled()
+    second.locator("input.check").check()
+    expect(second.locator("p.flags")).to_have_text("")
+    expect(p.locator("#downloadBtn")).to_be_enabled()
