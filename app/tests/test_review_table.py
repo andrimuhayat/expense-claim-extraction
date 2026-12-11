@@ -34,7 +34,8 @@ def test_three_receipts_join_numbered_with_fields(claim_page):
     expect(p.locator("#sheet h2")).to_have_text("Receipts")
     expect(p.get_by_role("heading", name="Nothing on the claim yet")).to_be_hidden()
     expect(p.locator("#queue")).to_be_hidden()
-    expect(p.locator("#status")).to_contain_text("All 3 receipts read.")
+    expect(p.locator("#status")).to_have_text(
+        "All 3 receipts read. Check them against their photos, then accept 3 unflagged.")
 
 
 def test_drop_zone_takes_many_images_and_pdfs(claim_page):
@@ -125,3 +126,104 @@ def test_capacity_leaves_out_files_beyond_54(claim_page):
     expect(p.locator("#status")).to_have_class("error")
     assert p.evaluate("capacityText(1)") == "The claim template holds 54 receipts; 1 file left out."
     assert p.evaluate("fitCapacity(50, 3, 4)") == {"take": 1, "leftOut": 3}
+
+
+def test_three_myr_receipts_convert_at_october_rates(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(3)
+    expect(p.locator("#sheet tr.receipt td.sgd")).to_have_text(["3.94", "3.94", "3.94"])
+    expect(p.locator("#sheetMeta")).to_have_text(
+        "3 receipts dated Oct 2026. Claim month Oct 2026, from most of the receipts: "
+        "the form's Month and the Bank Indonesia rates for every amount.")
+    assert sorted(cp.rate_calls) == [("MYR", 2026, 10), ("SGD", 2026, 10)]
+
+
+def test_amount_edits_reconvert(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(1)
+    row = p.locator("#sheet tr.receipt").first
+    sgd = row.locator("td.sgd")
+    amount = row.locator("input.amount")
+    amount.fill("1.250,00")
+    amount.press("Tab")
+    expect(sgd).to_have_text("393.52")
+    expect(amount).to_have_value("1250.00")
+    amount.fill("12,5")
+    expect(sgd).to_have_text("3.94")
+    row.locator("input.currency").fill("IDR")
+    amount.fill("44,000")
+    amount.press("Tab")
+    expect(sgd).to_have_text("3.09")
+    expect(amount).to_have_value("44000")
+    row.locator("input[type=date]").fill("")
+    expect(sgd).to_have_text("–")
+    expect(p.locator("#sheetMeta")).to_have_text("1 receipt.")
+
+
+def test_emptied_amount_shows_dash(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(1)
+    row = p.locator("#sheet tr.receipt").first
+    row.locator("input.amount").fill("")
+    expect(row.locator("td.sgd")).to_have_text("–")
+
+
+def test_parse_amount_table(claim_page):
+    p = claim_page().page
+    cases = {"1.234,56": 1234.56, "1,234.56": 1234.56, "12,5": 12.5, "12,50": 12.5, "44,000": 44000,
+             "1 250,00": 1250, "": None, "abc": None}
+    assert p.evaluate("cases => Object.keys(cases).map(parseAmount)", cases) == list(cases.values())
+
+
+def test_currency_input_upper_cases_and_maps_rm(claim_page):
+    cp = claim_page()
+    p = cp.page
+    cp.add_receipts(1)
+    row = p.locator("#sheet tr.receipt").first
+    currency = row.locator("input.currency")
+    currency.fill("XX")
+    expect(row.locator("td.sgd")).to_have_text("–")
+    currency.fill("rm")
+    currency.press("Tab")
+    expect(currency).to_have_value("MYR")
+    expect(row.locator("td.sgd")).to_have_text("3.94")
+    assert p.evaluate("claim.rows[0].currency") == "MYR"
+
+
+def test_pending_rates_show_rate_then_amount(claim_page):
+    cp = claim_page(hold_rates=True)
+    p = cp.page
+    cp.add_receipts(1)
+    expect(p.locator("td.sgd")).to_have_text("rate…")
+    cp.release_rates()
+    expect(p.locator("td.sgd")).to_have_text("3.94")
+
+
+def test_failed_rate_shows_no_rate(claim_page):
+    cp = claim_page(rates={("SGD", 2026, 10): 14257.56})
+    p = cp.page
+    cp.add_receipts(1)
+    expect(p.locator("td.sgd")).to_have_text("no rate")
+
+
+def test_sgd_row_needs_no_rate_request(claim_page):
+    cp = claim_page(extract={**SHOP, "currency": "SGD", "amount": 20})
+    p = cp.page
+    cp.add_receipts(1)
+    expect(p.locator("td.sgd")).to_have_text("20.00")
+    assert cp.rate_calls == []
+
+
+def test_sheet_meta_month_spans(claim_page):
+    p = claim_page().page
+    rows = [{"date": d} for d in ("2026-08-03", "2026-09-04", "2026-10-05")]
+    assert p.evaluate("rows => sheetMetaText(rows, '')", rows) == "3 receipts dated Aug, Sep and Oct 2026."
+    two = [{"date": "2025-12-30"}, {"date": "2026-01-02"}]
+    assert p.evaluate("rows => sheetMetaText(rows, claimMonth(rows.map(r => r.date)))", two) == (
+        "2 receipts dated Dec 2025 and Jan 2026. Claim month Jan 2026, from most of the receipts: "
+        "the form's Month and the Bank Indonesia rates for every amount.")
+    assert p.evaluate("claimMonth(['2026-09-01', '2026-10-01', '2026-10-02', '2026-09-03', null])") == "2026-10"
+    assert p.evaluate("claimMonth(['', null])") == ""

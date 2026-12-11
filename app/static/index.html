@@ -201,6 +201,75 @@ function formatAmount(amount, currency) {
   return WHOLE_CURRENCIES.includes(currency) ? String(Math.round(amount)) : amount.toFixed(2);
 }
 
+function parseAmount(text) {
+  let t = String(text || '').replace(/\s/g, '');
+  if (!t) return null;
+  if (t.includes(',') && t.includes('.')) {
+    t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  } else if (/^\d+,\d{1,2}$/.test(t)) {
+    t = t.replace(',', '.');
+  } else {
+    t = t.replace(/,/g, '');
+  }
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const monthName = (ym) => MONTHS[Number(ym.slice(5, 7)) - 1];
+const andList = (items) => (items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1]);
+
+// Same rule as convert.claim_month: the most common month, a tie goes to the later one.
+function claimMonth(dates) {
+  const counts = {};
+  dates.forEach((d) => { if (d && MONTH_RE.test(d.slice(0, 7))) counts[d.slice(0, 7)] = (counts[d.slice(0, 7)] || 0) + 1; });
+  return Object.keys(counts).sort().reduce((best, m) => (!best || counts[m] >= counts[best] ? m : best), '');
+}
+
+function sheetMetaText(rows, month) {
+  const months = [...new Set(rows.map((r) => (r.date || '').slice(0, 7)).filter((m) => MONTH_RE.test(m)))].sort();
+  let text = plural(rows.length, 'receipt');
+  if (months.length) {
+    const years = new Set(months.map((m) => m.slice(0, 4)));
+    text += ' dated ' + (years.size === 1
+      ? andList(months.map(monthName)) + ' ' + months[0].slice(0, 4)
+      : andList(months.map((m) => monthName(m) + ' ' + m.slice(0, 4))));
+  }
+  text += '.';
+  if (month) {
+    text += ' Claim month ' + monthName(month) + ' ' + month.slice(0, 4)
+      + ", from most of the receipts: the form's Month and the Bank Indonesia rates for every amount.";
+  }
+  return text;
+}
+
+const SGD_FORMAT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+claim.rates = new Map();
+
+function ensureRate(currency, month) {
+  const key = currency + ':' + month;
+  if (currency === 'IDR' || claim.rates.has(key)) return;
+  claim.rates.set(key, { status: 'pending' });
+  const query = new URLSearchParams({ currency, year: month.slice(0, 4), month: String(Number(month.slice(5, 7))) });
+  fetch('/api/rates?' + query)
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+    .then((data) => claim.rates.set(key, { status: 'ok', rate: Number(data.sell_rate_idr) }))
+    .catch(() => claim.rates.set(key, { status: 'error' }))
+    .then(render);
+}
+
+function sgdCell(row, month, rates) {
+  if (!month || !/^[A-Z]{3}$/.test(row.currency) || row.amount == null) return { state: 'incomplete', text: '–' };
+  if (row.currency === 'SGD') return { state: 'ok', text: SGD_FORMAT.format(row.amount), value: row.amount };
+  const rate = (c) => (c === 'IDR' ? { status: 'ok', rate: 1 } : rates.get(c + ':' + month) || { status: 'pending' });
+  const from = rate(row.currency), to = rate('SGD');
+  if (from.status === 'error' || to.status === 'error') return { state: 'error', text: 'no rate' };
+  if (from.status !== 'ok' || to.status !== 'ok') return { state: 'pending', text: 'rate…' };
+  const value = row.amount * from.rate / to.rate;
+  return { state: 'ok', text: SGD_FORMAT.format(value), value };
+}
+
 function rowFromExtract(body, file) {
   const amount = body.amount == null ? NaN : Number(body.amount);
   return {
@@ -356,12 +425,19 @@ function buildRow(row) {
   el.category = control('select', 'category', row, (s) => { row.category = s.value; });
   fillSelect(el.category, claim.categories || [], 'Pick a category');
   el.category.value = row.category;
-  el.currency = control('input', 'currency', row, (i) => { row.currency = normalizeCurrency(i.value); });
+  el.currency = control('input', 'currency', row, (i) => {
+    i.value = i.value.toUpperCase();
+    row.currency = normalizeCurrency(i.value);
+  });
   el.currency.maxLength = 3;
   el.currency.value = row.currency;
-  el.amount = control('input', 'amount', row, () => {});
+  el.currency.addEventListener('change', () => { el.currency.value = row.currency; });
+  el.amount = control('input', 'amount', row, (i) => { row.amount = parseAmount(i.value); });
   el.amount.inputMode = 'decimal';
   el.amount.value = row.amount == null ? '' : formatAmount(row.amount, row.currency);
+  el.amount.addEventListener('blur', () => {
+    if (row.amount > 0) el.amount.value = formatAmount(row.amount, row.currency);
+  });
   el.sgd = document.createElement('td');
   el.sgd.className = 'sgd num';
   el.tr.append(el.no, cellWith(el.photo), cellWith(el.date), cellWith(el.country), cellWith(el.category),
@@ -369,14 +445,15 @@ function buildRow(row) {
   return el;
 }
 
-function renderStatus() {
+function renderStatus(cells) {
   if (claim.statusKind !== 'reading') return;
   const active = claim.queue.filter((e) => e.state !== 'failed').length;
   const failed = claim.queue.filter((e) => e.state === 'failed');
   if (!active) claim.notice = null;
   if (claim.notice) return setStatus(claim.notice, { error: true });
   const s = readingStatusText({ active, failed: failed.length, firstDetail: failed.length && failed[0].detail,
-    total: claim.rows.length, needsLook: 0, ready: 0 });
+    total: claim.rows.length, needsLook: 0,
+    ready: claim.rows.filter((row, i) => !row.checked && cells[i].state === 'ok').length });
   setStatus(s.text, s);
 }
 
@@ -385,14 +462,22 @@ function render() {
   $('queue').hidden = !claim.queue.length;
   $('empty').hidden = claim.rows.length > 0;
   $('sheet').hidden = claim.rows.length === 0;
-  const trs = claim.rows.map((row, i) => {
+  const month = claimMonth(claim.rows.map((r) => r.date));
+  claim.month = month;
+  const cells = claim.rows.map((row, i) => {
+    if (month && /^[A-Z]{3}$/.test(row.currency) && row.currency !== 'SGD') {
+      ensureRate(row.currency, month);
+      ensureRate('SGD', month);
+    }
+    const cell = sgdCell(row, month, claim.rates);
     row.el = row.el || buildRow(row);
     row.el.no.textContent = String(i + 1).padStart(2, '0');
-    row.el.sgd.textContent = '–';
-    return row.el.tr;
+    row.el.sgd.textContent = cell.text;
+    return cell;
   });
-  syncChildren($('cleanRows'), trs);
-  renderStatus();
+  syncChildren($('cleanRows'), claim.rows.map((row) => row.el.tr));
+  $('sheetMeta').textContent = sheetMetaText(claim.rows, month);
+  renderStatus(cells);
 }
 
 const drop = $('drop');
