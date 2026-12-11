@@ -21,6 +21,9 @@
   .pill.ok { color:var(--ok); border-color:var(--ok); }
   .pill.bad { color:var(--bad); border-color:var(--bad); }
   main { max-width:1080px; margin:0 auto; padding:24px; }
+  #claimPanel { margin-bottom:16px; }
+  #claimPanel summary { cursor:pointer; font-weight:600; }
+  #claimSummary { font-weight:400; font-size:13px; color:var(--muted); margin-left:8px; }
   .drop { display:block; border:2px dashed var(--line); border-radius:8px; padding:28px; text-align:center; background:var(--fill); cursor:pointer; }
   .drop.over, .drop:focus-within { border-color:var(--ink); }
   .drop input { position:absolute; opacity:0; width:1px; height:1px; }
@@ -61,6 +64,14 @@
   </fieldset>
 </header>
 <main>
+  <details id="claimPanel">
+    <summary>Sign-off <span id="claimSummary">Business Director and Director not set</span></summary>
+    <div class="fields">
+      <label>Validated by <input id="validated_by" type="text" autocomplete="off"></label>
+      <label>Business Director or Leader <input id="business_director" type="text" autocomplete="off"></label>
+      <label>Director <input id="director" type="text" autocomplete="off"></label>
+    </div>
+  </details>
   <label class="drop" id="drop">
     <input type="file" id="files" accept="image/*" multiple>
     <strong>Drop receipt photos here, or choose files</strong>
@@ -108,6 +119,19 @@ function syncOtherEntity() {
 }
 $('chargeable').addEventListener('change', syncOtherEntity);
 
+function signOffText(businessDirector, director) {
+  const bd = businessDirector.trim(), d = director.trim();
+  if (!bd && !d) return 'Business Director and Director not set';
+  if (!bd) return 'Business Director not set';
+  if (!d) return 'Director not set';
+  return 'approvers set';
+}
+function syncSignOff() {
+  $('claimSummary').textContent = signOffText($('business_director').value, $('director').value);
+}
+$('business_director').addEventListener('input', syncSignOff);
+$('director').addEventListener('input', syncSignOff);
+
 async function loadLists() {
   const get = (url) => fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(url))));
   try {
@@ -121,6 +145,7 @@ async function loadLists() {
   $('clientList').replaceChildren(...claim.lists.clients.map((v) => new Option(v)));
   $('projectList').replaceChildren(...claim.lists.projects.map((v) => new Option(v)));
   syncPayout();
+  if (!$('validated_by').value) $('validated_by').value = claim.lists.validated_by || '';
   claim.listsReady = true;
 }
 loadLists();

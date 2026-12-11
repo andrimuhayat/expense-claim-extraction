@@ -2,6 +2,7 @@
 from fastapi.testclient import TestClient
 from playwright.sync_api import expect
 
+import lists
 import main
 from page_harness import browser, claim_page  # noqa: F401
 
@@ -82,3 +83,25 @@ def test_failed_list_load_shows_error_status(claim_page):
     p = claim_page(fail_lists={"/api/countries"}).page
     expect(p.locator("#status")).to_have_text("Couldn't load the template lists. Is the app server still running?")
     expect(p.locator("#status")).to_have_class("error")
+
+
+def test_sign_off_status_follows_approvers(claim_page):
+    p = claim_page().page
+    expect(p.locator("#business_director")).to_have_value("")
+    expect(p.locator("#director")).to_have_value("")
+    expect(p.locator("#claimPanel summary")).to_contain_text("Sign-off")
+    expect(p.locator("#claimSummary")).to_have_text("Business Director and Director not set")
+    assert p.locator("#claimPanel").get_attribute("open") is None
+    p.locator("#claimPanel summary").click()
+    p.fill("#business_director", "Sam Lee")
+    expect(p.locator("#claimSummary")).to_have_text("Director not set")
+    p.fill("#director", "Jo Lim")
+    expect(p.locator("#claimSummary")).to_have_text("approvers set")
+    assert p.evaluate("signOffText('', 'Jo Lim')") == "Business Director not set"
+
+
+def test_validated_by_fills_from_the_served_lists(claim_page, monkeypatch):
+    real = lists.template_lists
+    monkeypatch.setattr(lists, "template_lists", lambda: {**real(), "validated_by": "Val Checker"})
+    p = claim_page().page
+    expect(p.locator("#validated_by")).to_have_value("Val Checker")
