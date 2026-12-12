@@ -20,3 +20,14 @@ def _offline(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     monkeypatch.delenv("GEMINI_BASE_URL", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_bank_indonesia(monkeypatch):
+    import bi_rates
+
+    def no_page(*args, **kwargs):
+        pytest.fail("a test tried to reach Bank Indonesia's page")
+
+    monkeypatch.setattr(bi_rates, "fetch_daily_sell_rates", no_page)
+    monkeypatch.setattr(bi_rates, "_memory_cache", {})
