@@ -51,6 +51,8 @@ def dropdown_lists() -> dict:
 
 @router.post("/api/extract")
 async def extract(file: UploadFile = File(...)) -> dict:
+    if not vision.settings()["api_key"]:
+        raise HTTPException(status_code=500, detail=vision.MISSING_KEY_MESSAGE)
     receipt_id = str(uuid.uuid4())
     data = await file.read()
     suffix = Path(file.filename or "receipt.jpg").suffix or ".jpg"
@@ -61,7 +63,7 @@ async def extract(file: UploadFile = File(...)) -> dict:
     except vision.ExtractionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    return {"receipt_id": receipt_id, "image_url": f"/api/receipts/{receipt_id}/image", **extracted.as_dict()}
+    return {"receipt_id": receipt_id, "image_url": f"/api/receipts/{receipt_id}/image", **extracted.response_fields()}
 
 
 @router.get("/api/receipts/{receipt_id}/image")
