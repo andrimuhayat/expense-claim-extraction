@@ -33,6 +33,8 @@
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
   th { background:var(--fill); font-size:13px; font-weight:600; }
   td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  td.sgd[data-state="error"] { color:var(--bad); }
+  #sheetMeta { color:var(--muted); font-size:13px; }
   td img { width:48px; height:48px; object-fit:cover; border:1px solid var(--line); border-radius:4px; display:block; }
   .empty { color:var(--muted); text-align:center; padding:28px 10px; }
 </style>
@@ -91,6 +93,7 @@
   </div>
   <section id="sheet" hidden>
     <h2 id="sheetTitle" tabindex="-1">Receipts</h2>
+    <p id="sheetMeta"></p>
     <table aria-labelledby="sheetTitle">
       <thead>
         <tr><th>No.</th><th>Photo</th><th>Date</th><th>Country</th><th>Category</th><th>Currency</th><th>Amount</th><th>In SGD</th><th>Checked</th></tr>
@@ -109,6 +112,8 @@ const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 let templateLists = { office_currency: OFFICE_CURRENCY };
 let headerChanged = false;
 const receipts = [];   // in claim order
+const rates = new Map();   // "<CODE>:<YYYY-MM>" -> { state: 'pending' | 'ok' | 'error', rate }
+const SGD_TEXT = { incomplete: '–', pending: 'rate…', error: 'no rate' };
 const queue = [];      // files waiting, reading, read and waiting for the lists
 
 // Chrome may restore form values on a reload; nothing in the header is kept between page loads.
@@ -272,6 +277,31 @@ function createRow(r) {
     value: r.amount > 0 ? formatAmount(r.amount, r.currency) : (r.amount ?? '') });
   country.value = r.country;
   category.value = r.category;
+  const edit = (key, value) => {
+    r[key] = value;
+    r.touched = true;
+    render();
+  };
+  date.addEventListener('input', () => edit('date', date.value));
+  country.addEventListener('input', () => edit('country', country.value));
+  category.addEventListener('input', () => edit('category', category.value));
+  currency.addEventListener('input', () => {
+    const upper = currency.value.toUpperCase();
+    if (currency.value !== upper) {
+      const at = currency.selectionStart;
+      currency.value = upper;
+      currency.setSelectionRange(at, at);
+    }
+    edit('currency', currencyCode(upper));
+  });
+  currency.addEventListener('blur', () => { currency.value = r.currency; });
+  amount.addEventListener('input', () => edit('amount', parseAmount(amount.value)));
+  amount.addEventListener('blur', () => {
+    if (!(r.amount > 0)) return;
+    amount.value = formatAmount(r.amount, r.currency);
+    r.amount = parseAmount(amount.value);
+    render();
+  });
   // A date that is not YYYY-MM-DD, a country or category off the lists: the control shows empty, so the row holds empty.
   Object.assign(r, { date: date.value, country: country.value, category: category.value, amount: parseAmount(amount.value) });
   r.controls = { photo, date, country, category, currency, amount };
@@ -304,8 +334,45 @@ function place(parent, nodes) {
   }
 }
 
+// Each currency and month is requested once; IDR is 1 and SGD rows need no rate.
+function rateEntry(code, month) {
+  const key = code + ':' + month;
+  if (!rates.has(key)) {
+    const entry = { state: 'pending', rate: null };
+    rates.set(key, entry);
+    const [year, mon] = month.split('-').map(Number);
+    getJson(`/api/rates?currency=${code}&year=${year}&month=${mon}`)
+      .then((data) => Object.assign(entry, { state: 'ok', rate: data.sell_rate_idr }), () => { entry.state = 'error'; })
+      .then(render);
+  }
+  return rates.get(key);
+}
+
+function sgdState(r, month = claimMonth(receipts.map((x) => x.date))) {
+  if (!month || !/^[A-Z]{3}$/.test(r.currency) || r.amount == null) return { state: 'incomplete', value: null };
+  if (r.currency === 'SGD') return { state: 'ok', value: r.amount };
+  const source = r.currency === 'IDR' ? { state: 'ok', rate: 1 } : rateEntry(r.currency, month);
+  const sgd = rateEntry('SGD', month);
+  for (const state of ['pending', 'error']) if (source.state === state || sgd.state === state) return { state, value: null };
+  return { state: 'ok', value: (r.amount * source.rate) / sgd.rate };
+}
+
+function sheetMetaText(month) {
+  const n = receipts.length;
+  const months = receipts.map((r) => r.date.slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m));
+  return `${n} receipt${n === 1 ? '' : 's'}` + (months.length ? ` dated ${monthSpan(months)}` : '') + '.'
+    + (month ? ` Claim month ${monthLabel(month)}, from most of the receipts: the form's Month and the Bank Indonesia rates for every amount.` : '');
+}
+
 function render() {
+  const month = claimMonth(receipts.map((r) => r.date));
   receipts.forEach((r, i) => labelRow(r, i + 1));
+  for (const r of receipts) {
+    const { state, value } = sgdState(r, month);
+    r.sgd.dataset.state = state;
+    r.sgd.textContent = state === 'ok' ? formatSgd(value) : SGD_TEXT[state];
+  }
+  $('sheetMeta').textContent = sheetMetaText(month);
   place($('rows'), receipts.flatMap((r) => [r.tr, r.detail]));
   $('empty').hidden = receipts.length > 0;
   $('sheet').hidden = receipts.length === 0;
