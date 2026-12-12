@@ -88,7 +88,7 @@ def find_stored_image(receipt_id: str) -> Path | None:
     """The first stored upload, in sorted order, named <receipt_id>.*; None for an id outside the rule."""
     if not _RECEIPT_ID.fullmatch(receipt_id):
         return None
-    return next(iter(sorted(UPLOADS_DIR.glob(f"{receipt_id}.*"))), None)
+    return min(UPLOADS_DIR.glob(f"{receipt_id}.*"), default=None)
 
 
 @router.get("/api/receipts/{receipt_id}/image")
