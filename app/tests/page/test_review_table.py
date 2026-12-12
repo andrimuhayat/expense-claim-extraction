@@ -44,6 +44,14 @@ def msg(page):
     return page.locator("#status .msg")
 
 
+def remove_button(page, no, name="Shop"):
+    return page.get_by_role("button", name=f"Remove No. {no}, {name}", exact=True)
+
+
+def amounts(page):
+    return page.locator("tr.receipt input[inputmode='decimal']").evaluate_all("els => els.map(e => e.value)")
+
+
 def rate_requests(page):
     urls = []
     page.on("request", lambda request: urls.append(request.url) if "/api/rates" in request.url else None)
@@ -296,3 +304,73 @@ def test_download_label_follows_the_first_matching_situation(claim_page, model, 
     claim_page.get_by_label("Checked, No. 1, Shop", exact=True).check()
     expect(label).to_have_text("Download · 1 receipt")
     expect(download).to_be_enabled()
+
+
+def test_removing_row_2_of_3_renumbers_and_undo_restores_it(claim_page, add_samples):
+    add_samples(3)
+    amount = field(claim_page, "Amount", 2)
+    amount.fill("20")
+    amount.blur()
+    expect(amount).to_have_value("20.00")
+    expect(remove_button(claim_page, 2)).to_have_attribute("title", "Remove")
+    remove_button(claim_page, 2).click()
+    expect(claim_page.locator("tr.receipt td.no")).to_have_text(["01", "02"])
+    assert amounts(claim_page) == ["12.50", "12.50"]
+    expect(msg(claim_page)).to_have_text("Removed No. 2, Shop. Later receipts moved up.")
+    undo = claim_page.locator("#status").get_by_role("button", name="Undo", exact=True)
+    expect(undo).to_be_visible()
+    expect(remove_button(claim_page, 2)).to_be_focused()
+    undo.click()
+    expect(claim_page.locator("tr.receipt td.no")).to_have_text(["01", "02", "03"])
+    assert amounts(claim_page) == ["12.50", "20.00", "12.50"]
+    expect(msg(claim_page)).to_have_text("Restored No. 2, Shop.")
+    expect(undo).to_have_count(0)
+    expect(remove_button(claim_page, 2)).to_be_focused()
+
+
+def test_removing_the_last_row_focuses_the_row_before(claim_page, add_samples):
+    add_samples(3)
+    remove_button(claim_page, 3).click()
+    expect(msg(claim_page)).to_have_text("Removed No. 3, Shop.")
+    expect(remove_button(claim_page, 2)).to_be_focused()
+
+
+def test_removing_the_only_row_shows_the_empty_state_and_focuses_the_file_input(claim_page, add_samples):
+    add_samples(1)
+    remove_button(claim_page, 1).click()
+    expect(claim_page.locator("#empty")).to_be_visible()
+    expect(claim_page.locator("#sheet")).to_be_hidden()
+    expect(claim_page.locator("#fileInput")).to_be_focused()
+    expect(claim_page.locator("#downloadLabel")).to_have_text("Download claim")
+
+
+def test_a_removed_row_takes_its_open_detail_row_and_undo_brings_both_back(claim_page, add_samples):
+    add_samples(2)
+    photo(claim_page, 2).click()
+    expect(detail(claim_page, 2)).to_be_visible()
+    remove_button(claim_page, 2).click()
+    expect(claim_page.locator("#rows tr.detail")).to_have_count(1)
+    expect(claim_page.locator("#rows tr.detail").first).to_be_hidden()
+    claim_page.locator("#status").get_by_role("button", name="Undo", exact=True).click()
+    expect(detail(claim_page, 2)).to_be_visible()
+
+
+def test_a_row_without_a_vendor_is_named_by_its_description_then_its_file(claim_page, model, add_samples):
+    model.reply["vendor"] = None
+    add_samples(1)
+    expect(remove_button(claim_page, 1, "Meals")).to_have_count(1)
+    expect(claim_page.get_by_role("checkbox", name="Checked, No. 1, Meals", exact=True)).to_have_count(1)
+    expect(claim_page.get_by_role("button", name="Photo and remarks, No. 1, Meals", exact=True)).to_have_count(1)
+    photo(claim_page, 1).click()
+    detail(claim_page, 1).get_by_label("Claim description", exact=True).fill("")
+    expect(remove_button(claim_page, 1, "receipt-01-cafe-myr.png")).to_have_count(1)
+
+
+def test_only_the_last_removal_can_be_undone(claim_page, add_samples):
+    add_samples(3)
+    remove_button(claim_page, 1).click()
+    remove_button(claim_page, 1).click()
+    claim_page.locator("#status").get_by_role("button", name="Undo", exact=True).click()
+    expect(claim_page.locator("tr.receipt")).to_have_count(2)
+    expect(msg(claim_page)).to_have_text("Restored No. 1, Shop.")
+    expect(claim_page.locator("#status button")).to_have_count(0)

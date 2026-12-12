@@ -124,6 +124,7 @@ const SGD_TEXT = { incomplete: '–', pending: 'rate…', error: 'no rate' };
 const queue = [];      // files waiting, reading, read and waiting for the lists
 let joined = 0;              // receipts that joined since the queue was last empty
 let summaryCount = null;     // while the status shows the read summary: the receipts it counts
+let lastRemoval = null;      // { receipt, index }: the one removal Undo puts back
 
 // Chrome may restore form values on a reload; nothing in the header is kept between page loads.
 const HEADER_AT_LOAD = {
@@ -165,6 +166,11 @@ function setStatus(text, opts = {}) {
   msg.textContent = text;
   line.append(msg);
   if (opts.progress) line.append(' ', document.createElement('progress'));
+  if (opts.undo) {
+    const undo = el('button', { type: 'button', textContent: 'Undo' });
+    undo.addEventListener('click', undoRemove);
+    line.append(' ', undo);
+  }
 }
 
 function el(tag, props = {}, ...children) {
@@ -312,12 +318,13 @@ function createRow(r) {
   const remarks = el('textarea', { rows: 3, value: r.remarks });
   const close = el('button', { type: 'button', textContent: 'Close' });
   const checkbox = el('input', { type: 'checkbox' });
+  const remove = el('button', { type: 'button', title: 'Remove', textContent: '×' });
   country.value = r.country;
   category.value = r.category;
   // A date that is not YYYY-MM-DD, a country or category off the lists: the control shows empty, so the row holds empty.
   Object.assign(r, { date: date.value, country: country.value, category: category.value, amount: parseAmount(amount.value) });
-  r.controls = { photo, date, country, category, currency, amount, preview, checkbox };
-  r.checkCell = el('td', {}, checkbox);
+  r.controls = { photo, date, country, category, currency, amount, preview, checkbox, remove };
+  r.checkCell = el('td', {}, checkbox, ' ', remove);
   r.no = el('td', { className: 'no' });
   r.sgd = el('td', { className: 'num sgd' });
   r.tr = el('tr', { className: 'receipt' }, r.no, el('td', {}, photo), el('td', {}, date), el('td', {}, country),
@@ -366,6 +373,7 @@ function createRow(r) {
   description.addEventListener('input', () => edit('description', description.value));
   remarks.addEventListener('input', () => edit('remarks', remarks.value));
   checkbox.addEventListener('change', () => edit('checked', checkbox.checked));
+  remove.addEventListener('click', () => removeReceipt(r));
   photo.addEventListener('click', () => {
     r.detail.hidden = !r.detail.hidden;
     photo.ariaExpanded = String(!r.detail.hidden);
@@ -388,6 +396,7 @@ function labelRow(r, n) {
   if (r.isPdf) r.controls.preview.ariaLabel = `Receipt ${name}`;
   for (const [key, column] of COLUMN_LABELS) r.controls[key].ariaLabel = `${column}, No. ${n}`;
   r.controls.checkbox.ariaLabel = `Checked, No. ${n}, ${name}`;
+  r.controls.remove.ariaLabel = `Remove No. ${n}, ${name}`;
 }
 
 // Moves only the nodes out of order: moving a node takes focus from the control inside it.
@@ -597,6 +606,27 @@ function queueEntry(file) {
 }
 
 // Receipts in the table plus files in the queue never exceed MAX_ROWS.
+function removeReceipt(r) {
+  const index = receipts.indexOf(r);
+  receipts.splice(index, 1);
+  lastRemoval = { receipt: r, index };
+  render();
+  const movedUp = index < receipts.length ? ' Later receipts moved up.' : '';
+  setStatus(`Removed No. ${index + 1}, ${receiptName(r)}.${movedUp}`, { undo: true });
+  const next = receipts[index] || receipts[index - 1];
+  (next ? next.controls.remove : $('fileInput')).focus();
+}
+
+// Puts the same row elements back, so an open detail row comes back open.
+function undoRemove() {
+  const { receipt, index } = lastRemoval;
+  lastRemoval = null;
+  receipts.splice(index, 0, receipt);
+  render();
+  setStatus(`Restored No. ${index + 1}, ${receiptName(receipt)}.`);
+  receipt.controls.remove.focus();
+}
+
 function addFiles(files) {
   const room = Math.max(0, MAX_ROWS - receipts.length - queue.length);
   queue.push(...files.slice(0, room).map(queueEntry));
