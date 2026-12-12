@@ -10,6 +10,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 import lists
+import pdf_pages
 import vision
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -55,15 +56,32 @@ async def extract(file: UploadFile = File(...)) -> dict:
         raise HTTPException(status_code=500, detail=vision.MISSING_KEY_MESSAGE)
     receipt_id = str(uuid.uuid4())
     data = await file.read()
-    suffix = Path(file.filename or "receipt.jpg").suffix or ".jpg"
-    (UPLOADS_DIR / f"{receipt_id}{suffix}").write_bytes(data)
-    media_type = mimetypes.guess_type(f"receipt{suffix}")[0] or "image/jpeg"
+    pdf_pages_read = None
+    if pdf_pages.is_pdf(data):
+        try:
+            # On the event loop, never in a thread pool: PDFium is not thread-safe.
+            pages = pdf_pages.render_pages(data)
+        except pdf_pages.PdfError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        stored = pdf_pages.png_bytes(pdf_pages.stack(pages))
+        (UPLOADS_DIR / f"{receipt_id}.png").write_bytes(stored)
+        if len(pages) == 1:
+            images = [("image/png", stored)]
+        else:
+            images = [("image/png", pdf_pages.png_bytes(page)) for page in pages]
+        pdf_pages_read = len(pages)
+    else:
+        suffix = Path(file.filename or "receipt.jpg").suffix or ".jpg"
+        (UPLOADS_DIR / f"{receipt_id}{suffix}").write_bytes(data)
+        media_type = mimetypes.guess_type(f"receipt{suffix}")[0] or "image/jpeg"
+        images = [(media_type, data)]
     try:
-        extracted = vision.extract_receipt_images([(media_type, data)])
+        extracted = vision.extract_receipt_images(images)
     except vision.ExtractionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    return {"receipt_id": receipt_id, "image_url": f"/api/receipts/{receipt_id}/image", **extracted.response_fields()}
+    return {"receipt_id": receipt_id, "image_url": f"/api/receipts/{receipt_id}/image", **extracted.response_fields(),
+            "rendered_from_pdf": pdf_pages_read is not None, "pdf_pages_read": pdf_pages_read}
 
 
 @router.get("/api/receipts/{receipt_id}/image")
