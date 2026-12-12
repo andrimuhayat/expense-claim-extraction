@@ -153,7 +153,7 @@ function syncPayout() {
 syncPayout();
 $('office').addEventListener('change', () => { syncPayout(); render(); });
 $('payout_currency').addEventListener('change', () => render());
-$('employee_name').addEventListener('input', () => render());
+$('employee_name').addEventListener('input', () => { $('employee_name').removeAttribute('aria-invalid'); render(); });
 
 function setStatus(text, options = {}) {
   const line = $('status');
@@ -307,6 +307,7 @@ function rowFromExtract(body, file) {
   const amount = body.amount == null ? NaN : Number(body.amount);
   return {
     id: nextRowId++,
+    receipt_id: body.receipt_id || '',
     date: body.date || '',
     description: body.description || body.vendor || '',
     country: body.country_of_booking || '',
@@ -614,7 +615,8 @@ function acceptRow(row) {
   else (!$('acceptAllBtn').hidden ? $('acceptAllBtn') : $('sheet').querySelector('h2')).focus();
 }
 
-function downloadState({ rows, active, failed, open }) {
+function downloadState({ rows, active, failed, open, busy }) {
+  if (busy) return { disabled: true, label: 'Building claim…' };
   if (!rows) return { disabled: true, label: 'Download claim' };
   if (active) return { disabled: true, label: 'Reading receipts…' };
   if (failed) return { disabled: true, label: failed + ' unread: retry or remove' };
@@ -637,6 +639,90 @@ function acceptAll() {
   (claim.rows.some((row) => !row.checked) ? $('sheet').querySelector('h2') : $('downloadBtn')).focus();
 }
 $('acceptAllBtn').addEventListener('click', acceptAll);
+
+const orNull = (text) => String(text || '').trim() || null;
+
+function claimRequest(rows, month) {
+  const other = claim.chargeable && $('chargeable').value === claim.chargeable[1];
+  const shared = {
+    client: orNull($('client').value),
+    project: orNull($('project').value),
+    project_code: orNull($('project_code').value),
+    chargeable: orNull($('chargeable').value),
+    chargeable_other_entity: other ? orNull($('chargeable_other_entity').value) : null,
+  };
+  return {
+    employee_name: $('employee_name').value.trim(),
+    office: $('office').value,
+    claim_month: month,
+    target_currency: 'SGD',
+    payout_currency: $('payout_currency').value,
+    validated_by: $('validated_by').value.trim(),
+    business_director: orNull($('business_director').value),
+    director: orNull($('director').value),
+    items: rows.map((row) => ({
+      receipt_id: row.receipt_id,
+      receipt_date: row.date,
+      description: row.description.trim(),
+      country_of_booking: row.country || null,
+      actual_currency: normalizeCurrency(row.currency),
+      amount_actual: row.amount,
+      category: row.category,
+      remarks: orNull(row.remarks),
+      ...shared,
+    })),
+  };
+}
+
+function fileNameFrom(header) {
+  const star = /filename\*=utf-8''([^;]+)/i.exec(header || '');
+  if (star) {
+    try { return decodeURIComponent(star[1]); } catch (err) { /* fall through to filename= */ }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(header || '');
+  return plain ? plain[1] : 'claim.xlsx';
+}
+
+async function downloadClaim() {
+  claim.statusKind = 'other';
+  if (!$('employee_name').value.trim()) {
+    $('employee_name').setAttribute('aria-invalid', 'true');
+    $('employee_name').focus();
+    return setStatus('Add your name in the header before downloading.', { error: true });
+  }
+  const month = claimMonth(claim.rows.map((r) => r.date));
+  if (!month) return setStatus('Add the receipt dates first: the claim month comes from them.', { error: true });
+  claim.building = true;
+  render();
+  setStatus('Building the claim file for ' + claim.rows.length + ' receipt(s)…', { progress: true });
+  const failed = (detail) => { claim.statusKind = 'other'; setStatus("Couldn't build the claim file: " + detail, { error: true }); };
+  try {
+    let response, file;
+    try {
+      response = await fetch('/api/claims', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(claimRequest(claim.rows, month)) });
+      if (response.ok) file = await response.blob();  // the connection can drop while the body arrives
+    } catch (err) {
+      return failed('the app server did not answer.');
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      return failed(typeof data.detail === 'string' ? data.detail : response.statusText || String(response.status));
+    }
+    const name = fileNameFrom(response.headers.get('content-disposition'));
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    claim.statusKind = 'other';
+    setStatus('Downloaded ' + name + '. The claim stays here if you need to change something and download again.');
+  } finally {
+    claim.building = false;
+    render();
+  }
+}
+$('downloadBtn').addEventListener('click', downloadClaim);
 
 function removedText(no, name, hadLater) {
   return 'Removed No. ' + no + ', ' + name + '.' + (hadLater ? ' Later receipts moved up.' : '');
@@ -833,7 +919,10 @@ function render() {
     active: claim.queue.filter((e) => e.state !== 'failed').length,
     failed: claim.queue.filter((e) => e.state === 'failed').length,
     open: claim.rows.filter((row, i) => !isDone(row, cells[i])).length,
+    busy: claim.building,
   });
+  if (claim.building) $('downloadBtn').setAttribute('aria-busy', 'true');
+  else $('downloadBtn').removeAttribute('aria-busy');
   $('downloadBtn').disabled = download.disabled;
   $('downloadLabel').textContent = download.label;
   $('sheetMeta').textContent = sheetMetaText(claim.rows, month);

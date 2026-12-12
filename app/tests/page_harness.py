@@ -61,6 +61,9 @@ class ClaimPage:
     held_extracts: list[Route] = field(default_factory=list)
     held_rates: list[tuple[Route, tuple[str, int, int]]] = field(default_factory=list)
     held_lists: list[tuple[Route, str]] = field(default_factory=list)
+    claims_calls: list[dict] = field(default_factory=list)
+    held_claims: list[Route] = field(default_factory=list)
+    claims: object = None
     rates: dict = field(default_factory=dict)
     served: dict = field(default_factory=dict)
     client: TestClient | None = None
@@ -92,6 +95,20 @@ class ClaimPage:
         for route, key in held:
             self.answer_rate(route, key)
 
+    def answer_claims(self, route: Route) -> None:
+        if self.claims == "abort":
+            return route.abort()
+        if self.claims is not None:
+            return _json(route, *self.claims)
+        resp = self.client.post("/api/claims", content=route.request.post_data_buffer,
+                                headers={"content-type": "application/json"})
+        route.fulfill(status=resp.status_code, headers=dict(resp.headers), body=resp.content)
+
+    def release_claims(self) -> None:
+        held, self.held_claims[:] = list(self.held_claims), []
+        for route in held:
+            self.answer_claims(route)
+
     def release_lists(self) -> None:
         held, self.held_lists[:] = list(self.held_lists), []
         for route, path in held:
@@ -103,14 +120,14 @@ def claim_page(browser):
     contexts = []
 
     def open_claim_page(*, extract=SHOP, rates=RATES, fail_lists=(), hold_extract=False, hold_rates=False,
-                        hold_lists=False) -> ClaimPage:
+                        hold_lists=False, claims=None, hold_claims=False) -> ClaimPage:
         client = TestClient(main.app, base_url=ORIGIN)
         html = client.get("/").text
         served = {path: client.get(path).json() for path in LIST_PATHS}
         context = browser.new_context()
         context.set_default_timeout(5000)
         contexts.append(context)
-        cp = ClaimPage(page=context.new_page(), rates=dict(rates), served=served, client=client)
+        cp = ClaimPage(page=context.new_page(), rates=dict(rates), served=served, client=client, claims=claims)
 
         def handle(route: Route) -> None:
             url = urlparse(route.request.url)
@@ -140,6 +157,11 @@ def claim_page(browser):
                 if hold_rates:
                     return cp.held_rates.append((route, key))
                 return cp.answer_rate(route, key)
+            if url.path == "/api/claims":
+                cp.claims_calls.append(json.loads(route.request.post_data))
+                if hold_claims:
+                    return cp.held_claims.append(route)
+                return cp.answer_claims(route)
             return route.abort()
 
         cp.page.route("**/*", handle)
