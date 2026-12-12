@@ -1,11 +1,22 @@
 """The claim file writer: fills a copy of the claim template; the template itself is never written."""
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
+
+from openpyxl import load_workbook
 
 import convert
 import lists
+
+FIRST_ROW = 12
+LAST_ROW = 65
+MAX_ITEMS = 54
+# Not calendar.month_name, which follows the process locale.
+MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
+               "October", "November", "December")
 
 
 class InvalidClaim(ValueError):
@@ -61,3 +72,64 @@ class ClaimHeader:
     def from_first_claim(cls, claim: Claim) -> ClaimHeader:
         return cls(claim.employee_name, claim.office, claim.receipt_date.year, claim.receipt_date.month,
                    claim.target_currency)
+
+
+def write_claims(template_path: str | Path, output_path: str | Path, items: list[tuple[Claim, str | Path]],
+                 header: ClaimHeader | None = None) -> Path:
+    """Copies the template to output_path and fills the copy: header, sign-off, one row per item."""
+    if not items:
+        raise InvalidClaim("write_claims needs at least one (Claim, receipt_image_path) item")
+    if len(items) > MAX_ITEMS:
+        raise InvalidClaim(f"{len(items)} claims exceed the template's data range "
+                           f"(rows {FIRST_ROW}-{LAST_ROW}, {MAX_ITEMS} max)")
+    header = header or ClaimHeader.from_first_claim(items[0][0])
+    shutil.copyfile(template_path, output_path)
+    wb = load_workbook(output_path)
+    claims = [claim for claim, _ in items]
+    _fill_data_sheet(wb["Expenses"], header, claims, client_sheet=False)
+    if "Expenses_for_Glints" in wb.sheetnames:
+        _fill_data_sheet(wb["Expenses_for_Glints"], header, claims, client_sheet=True)
+    wb.save(output_path)
+    return Path(output_path)
+
+
+def write_claim(template_path: str | Path, output_path: str | Path, claim: Claim, receipt_image_path: str | Path,
+                header: ClaimHeader | None = None) -> Path:
+    return write_claims(template_path, output_path, [(claim, receipt_image_path)], header)
+
+
+def _fill_data_sheet(ws, header: ClaimHeader, claims: list[Claim], client_sheet: bool) -> None:
+    for row in ws.iter_rows(min_row=FIRST_ROW, max_row=LAST_ROW, max_col=ws.max_column):
+        for cell in row:
+            cell.value = None
+    ws["D2"] = header.employee_name
+    ws["D3"] = header.payout_currency
+    ws["D4"] = MONTH_NAMES[header.claim_month - 1]
+    ws["D5"] = header.office
+    ws["D6"] = "In 'Receipt' tab"
+    if header.validated_by is not None:
+        ws["C68"] = header.validated_by or None
+    if header.business_director:
+        ws["B75"] = header.business_director
+    if header.director:
+        ws["D75"] = header.director
+    ws["G11"] = f"Amount in {header.target_currency}"
+    ws["G67"] = f"Total {header.target_currency}"
+    if client_sheet:
+        ws["H11"] = f"Amount in {header.payout_currency}"
+        ws["H67"] = f"Total {header.payout_currency}"
+    rates = "Expenses!" if client_sheet else ""
+    for i, claim in enumerate(claims):
+        r = FIRST_ROW + i
+        values = [i + 1, claim.receipt_date, claim.description, claim.country_of_booking,
+                  convert.code(claim.actual_currency), claim.amount_actual,
+                  f'=IF(E{r}="","",F{r}/INDEX({rates}$I$2:$I$9,MATCH(E{r},{rates}$H$2:$H$9,0)))']
+        if client_sheet:
+            values += [f'=IF(G{r}="","",G{r}*INDEX(Expenses!$I$2:$I$9,'
+                       f'MATCH("{header.payout_currency}",Expenses!$H$2:$H$9,0)))', claim.client]
+        else:
+            values.append(claim.category)
+        values += [claim.client, claim.project, claim.project_code, claim.chargeable, claim.chargeable_other_entity,
+                   claim.remarks]
+        for column, value in enumerate(values, start=1):
+            ws.cell(r, column, value)

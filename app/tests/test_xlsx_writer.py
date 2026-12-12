@@ -1,16 +1,60 @@
 """The claim writer, part A: claim validation, the data sheets, the rate table and the column widths."""
+import hashlib
+import shutil
 from datetime import date
+from pathlib import Path
 
 import pytest
+from openpyxl import load_workbook
+from PIL import Image as PILImage
 
 import lists
-from xlsx_writer import Claim, ClaimHeader, InvalidClaim
+from xlsx_writer import Claim, ClaimHeader, InvalidClaim, write_claim, write_claims
+
+AC1_HEADER = ClaimHeader("Alex Tan", "ID", 2026, 9)
+DATA_SHEETS = ("Expenses", "Expenses_for_Glints")
 
 
 def claim(**over):
     fields = dict(employee_name="Alex Tan", office="ID", receipt_date=date(2026, 9, 30), description="Transport",
                   actual_currency="MYR", amount_actual=55.0, category="Taxi")
     return Claim(**{**fields, **over})
+
+
+@pytest.fixture
+def png(tmp_path):
+    path = tmp_path / "receipt.png"
+    PILImage.new("RGB", (40, 40), "white").save(path)
+    return path
+
+
+def ac1_items(png):
+    return [
+        (claim(client="Client A", project="Project A", project_code="PRJ-0001", chargeable="Yes to client",
+               remarks="KLIA Ekspres: single trip"), png),
+        (claim(receipt_date=date(2026, 10, 2), description="Meals", actual_currency="IDR", amount_actual=44000,
+               category="Coffee"), png),
+    ]
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def write(tmp_path, items, header=None, template=lists.TEMPLATE_PATH, name="c.xlsx"):
+    return load_workbook(write_claims(template, tmp_path / name, items, header))
+
+
+def template_cells(sheet, *cells):
+    wb = load_workbook(lists.TEMPLATE_PATH, read_only=True)
+    try:
+        return [wb[sheet][c].value for c in cells]
+    finally:
+        wb.close()
+
+
+def empty_rows(ws, first, last=65):
+    return all(v is None for row in ws.iter_rows(min_row=first, max_row=last, values_only=True) for v in row)
 
 
 def test_category_outside_the_template_list_is_refused():
@@ -54,3 +98,126 @@ def test_header_from_first_claim_takes_employee_office_target_and_receipt_month(
     header = ClaimHeader.from_first_claim(claim(receipt_date=date(2026, 10, 2)))
     assert (header.employee_name, header.office, header.claim_year, header.claim_month,
             header.target_currency, header.payout_currency) == ("Alex Tan", "ID", 2026, 10, "SGD", "IDR")
+
+
+def test_header_cells_and_expenses_rows_hold_the_claim(tmp_path, png):
+    wb = write(tmp_path, ac1_items(png), AC1_HEADER)
+    for name in DATA_SHEETS:
+        assert [wb[name][f"D{r}"].value for r in range(2, 7)] == ["Alex Tan", "IDR", "September", "ID", "In 'Receipt' tab"]
+    ws = wb["Expenses"]
+    assert [ws["A12"].value, ws["A13"].value] == [1, 2]
+    assert ws["B12"].value.date() == date(2026, 9, 30)
+    assert [ws[f"{c}12"].value for c in "CEFHIJKLN"] == ["Transport", "MYR", 55.0, "Taxi", "Client A", "Project A",
+                                                       "PRJ-0001", "Yes to client", "KLIA Ekspres: single trip"]
+    assert ws["G12"].value == '=IF(E12="","",F12/INDEX($I$2:$I$9,MATCH(E12,$H$2:$H$9,0)))'
+    assert ws["G13"].value == '=IF(E13="","",F13/INDEX($I$2:$I$9,MATCH(E13,$H$2:$H$9,0)))'
+    assert [ws[f"{c}13"].value for c in "CDEFH"] == ["Meals", None, "IDR", 44000, "Coffee"]
+
+
+def test_client_sheet_repeats_the_rows_with_the_payout_formula(tmp_path, png):
+    wb = write(tmp_path, ac1_items(png), AC1_HEADER)
+    expenses, glints = wb["Expenses"], wb["Expenses_for_Glints"]
+    for r in (12, 13):
+        assert [glints[f"{c}{r}"].value for c in "ABCDEF"] == [expenses[f"{c}{r}"].value for c in "ABCDEF"]
+    assert [glints[f"{c}12"].value for c in "IJKLMO"] == ["Client A", "Client A", "Project A", "PRJ-0001",
+                                                         "Yes to client", expenses["N12"].value]
+    assert glints["G12"].value == '=IF(E12="","",F12/INDEX(Expenses!$I$2:$I$9,MATCH(E12,Expenses!$H$2:$H$9,0)))'
+    assert glints["H12"].value == '=IF(G12="","",G12*INDEX(Expenses!$I$2:$I$9,MATCH("IDR",Expenses!$H$2:$H$9,0)))'
+    assert glints["H13"].value == '=IF(G13="","",G13*INDEX(Expenses!$I$2:$I$9,MATCH("IDR",Expenses!$H$2:$H$9,0)))'
+
+
+@pytest.mark.parametrize("header, target, payout", [
+    (AC1_HEADER, "SGD", "IDR"),
+    (ClaimHeader("Alex Tan", "ID", 2026, 9, target_currency="USD", payout_currency="MYR"), "USD", "MYR"),
+])
+def test_labels_follow_the_target_and_payout_currencies(tmp_path, png, header, target, payout):
+    wb = write(tmp_path, ac1_items(png), header)
+    expenses, glints = wb["Expenses"], wb["Expenses_for_Glints"]
+    assert (expenses["G11"].value, expenses["G67"].value) == (f"Amount in {target}", f"Total {target}")
+    assert [glints[c].value for c in ("G11", "H11", "G67", "H67")] == [
+        f"Amount in {target}", f"Amount in {payout}", f"Total {target}", f"Total {payout}"]
+    assert expenses["G66"].value == template_cells("Expenses", "G66")[0]
+    assert [glints["G66"].value, glints["H66"].value] == template_cells("Expenses_for_Glints", "G66", "H66")
+
+
+def test_sign_off_names_are_written_on_both_sheets(tmp_path, png):
+    header = ClaimHeader("Alex Tan", "ID", 2026, 9, validated_by="Sam Lee", business_director="Jo Lim",
+                         director="Kim Park")
+    wb = write(tmp_path, ac1_items(png), header)
+    for name in DATA_SHEETS:
+        assert [wb[name][c].value for c in ("C68", "B75", "D75")] == ["Sam Lee", "Jo Lim", "Kim Park"]
+
+
+@pytest.fixture
+def signed_template(tmp_path):
+    path = tmp_path / "signed-template.xlsx"
+    shutil.copyfile(lists.TEMPLATE_PATH, path)
+    wb = load_workbook(path)
+    for name in DATA_SHEETS:
+        wb[name]["C68"] = "Finance Lead"
+    wb.save(path)
+    return path
+
+
+@pytest.mark.parametrize("validated_by, expected", [(None, "Finance Lead"), ("", None), ("Sam Lee", "Sam Lee")])
+def test_validated_by_none_keeps_c68_and_an_empty_string_empties_it(tmp_path, png, signed_template,
+                                                                    validated_by, expected):
+    header = ClaimHeader("Alex Tan", "ID", 2026, 9, validated_by=validated_by)
+    wb = write(tmp_path, ac1_items(png), header, template=signed_template)
+    assert [wb[name]["C68"].value for name in DATA_SHEETS] == [expected, expected]
+
+
+def test_blank_directors_keep_the_template_text(tmp_path, png):
+    header = ClaimHeader("Alex Tan", "ID", 2026, 9, business_director="", director=None)
+    wb = write(tmp_path, ac1_items(png), header)
+    for name in DATA_SHEETS:
+        assert [wb[name]["B75"].value, wb[name]["D75"].value] == template_cells(name, "B75", "D75")
+
+
+def test_rows_after_the_claim_stay_empty_and_the_template_is_untouched(tmp_path, png):
+    before = sha256(lists.TEMPLATE_PATH)
+    wb = write(tmp_path, ac1_items(png), AC1_HEADER)
+    assert all(empty_rows(wb[name], 14) for name in DATA_SHEETS)
+    assert wb.sheetnames == ["Expenses", "Expenses_for_Glints", "Receipt", "Lists"]
+    assert sha256(lists.TEMPLATE_PATH) == before
+
+
+def test_a_reused_claim_file_is_cleared_before_writing(tmp_path, png):
+    used = write_claims(lists.TEMPLATE_PATH, tmp_path / "used.xlsx", [(claim(), png)] * 3, AC1_HEADER)
+    wb = write(tmp_path, [(claim(description="Again"), png)], AC1_HEADER, template=used)
+    for name in DATA_SHEETS:
+        assert (wb[name]["A12"].value, wb[name]["C12"].value) == (1, "Again")
+        assert empty_rows(wb[name], 13)
+
+
+def test_a_template_without_the_client_sheet_fills_expenses_only(tmp_path, png):
+    path = tmp_path / "no-client-sheet.xlsx"
+    shutil.copyfile(lists.TEMPLATE_PATH, path)
+    wb = load_workbook(path)
+    del wb["Expenses_for_Glints"]
+    wb.save(path)
+    wb = write(tmp_path, ac1_items(png), AC1_HEADER, template=path)
+    assert wb.sheetnames == ["Expenses", "Receipt", "Lists"]
+    assert wb["Expenses"]["D2"].value == "Alex Tan"
+
+
+def test_54_items_fill_rows_12_to_65(tmp_path, png):
+    ws = write(tmp_path, [(claim(), png)] * 54, AC1_HEADER)["Expenses"]
+    assert (ws["A65"].value, ws["C65"].value) == (54, "Transport")
+
+
+def test_empty_and_oversized_item_lists_are_refused_without_a_file(tmp_path, png):
+    output = tmp_path / "c.xlsx"
+    with pytest.raises(InvalidClaim) as error:
+        write_claims(lists.TEMPLATE_PATH, output, [])
+    assert str(error.value) == "write_claims needs at least one (Claim, receipt_image_path) item"
+    with pytest.raises(InvalidClaim) as error:
+        write_claims(lists.TEMPLATE_PATH, output, [(claim(), png)] * 55)
+    assert str(error.value) == "55 claims exceed the template's data range (rows 12-65, 54 max)"
+    assert not output.exists()
+
+
+def test_write_claim_takes_the_header_from_the_claim(tmp_path, png):
+    path = write_claim(lists.TEMPLATE_PATH, tmp_path / "one.xlsx", claim(receipt_date=date(2026, 9, 1)), png)
+    ws = load_workbook(path)["Expenses"]
+    assert (ws["D3"].value, ws["D4"].value, ws["A12"].value) == ("IDR", "September", 1)
