@@ -4,11 +4,19 @@ Amounts are written as given; every converted value and total is an Excel formul
 """
 from __future__ import annotations
 
+import calendar
+import shutil
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
+
+from openpyxl import load_workbook
 
 import convert
 import lists
+
+FIRST_ROW, LAST_ROW = 12, 65
+RATE_ROWS = 8  # Expenses!H2:I9
 
 
 @dataclass
@@ -60,3 +68,64 @@ class ClaimHeader:
     def from_first_claim(cls, claim: Claim) -> ClaimHeader:
         return cls(claim.employee_name, claim.office, claim.receipt_date.year, claim.receipt_date.month,
                    claim.target_currency)
+
+
+def _rate_currencies(header: ClaimHeader, items: list[tuple[Claim, Path]]) -> list[str]:
+    codes = [header.target_currency, header.payout_currency, *sorted({convert.code(c.actual_currency) for c, _ in items})]
+    return list(dict.fromkeys(codes))
+
+
+def _fill_claim_sheet(ws, header: ClaimHeader, items: list[tuple[Claim, Path]]) -> None:
+    for row in ws.iter_rows(min_row=FIRST_ROW, max_row=LAST_ROW, max_col=ws.max_column):
+        for cell in row:
+            cell.value = None
+    ws["D2"] = header.employee_name
+    ws["D3"] = header.payout_currency
+    ws["D4"] = calendar.month_name[header.claim_month]
+    ws["D5"] = header.office
+    ws["D6"] = "In 'Receipt' tab"
+    if header.validated_by is not None:
+        ws["C68"] = header.validated_by or None
+    if header.business_director:
+        ws["B75"] = header.business_director
+    if header.director:
+        ws["D75"] = header.director
+    ws["G11"] = f"Amount in {header.target_currency}"
+    ws["G67"] = f"Total {header.target_currency}"
+    for i, (c, _) in enumerate(items):
+        r = FIRST_ROW + i
+        for column, value in zip("ABCDEF", (i + 1, c.receipt_date, c.description, c.country_of_booking,
+                                            convert.code(c.actual_currency), c.amount_actual)):
+            ws[f"{column}{r}"] = value
+
+
+def write_claims(template_path, output_path, items: list[tuple[Claim, Path]],
+                 header: ClaimHeader | None = None) -> Path:
+    header = header or ClaimHeader.from_first_claim(items[0][0])
+    currencies = _rate_currencies(header, items)
+    output_path = Path(output_path)
+    shutil.copyfile(template_path, output_path)
+    wb = load_workbook(output_path)
+    ws = wb["Expenses"]
+    _fill_claim_sheet(ws, header, items)
+    for i, (c, _) in enumerate(items):
+        r = FIRST_ROW + i
+        ws[f"G{r}"] = f'=IF(E{r}="","",F{r}/INDEX($I$2:$I$9,MATCH(E{r},$H$2:$H$9,0)))'
+        for column, value in zip("HIJKLMN", (c.category, c.client, c.project, c.project_code, c.chargeable,
+                                             c.chargeable_other_entity, c.remarks)):
+            ws[f"{column}{r}"] = value
+    ws["H1"] = None
+    for r in range(2, 2 + RATE_ROWS):
+        ws[f"H{r}"] = ws[f"I{r}"] = None
+    for r, cur in enumerate(currencies, start=2):
+        ws[f"H{r}"] = cur
+        ws[f"I{r}"] = 1 if cur == header.target_currency else convert.rate_per_target(
+            cur, header.target_currency, header.claim_year, header.claim_month)
+        ws[f"I{r}"].number_format = "#,##0.0000"
+    wb.save(output_path)
+    return output_path
+
+
+def write_claim(template_path, output_path, claim: Claim, receipt_image_path: Path,
+                header: ClaimHeader | None = None) -> Path:
+    return write_claims(template_path, output_path, [(claim, receipt_image_path)], header)
