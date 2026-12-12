@@ -35,6 +35,7 @@
   td.num { text-align:right; font-variant-numeric:tabular-nums; }
   td.sgd[data-state="error"] { color:var(--bad); }
   #sheetMeta { color:var(--muted); font-size:13px; }
+  tr.group .hint { color:var(--muted); font-weight:400; }
   td img { width:48px; height:48px; object-fit:cover; border:1px solid var(--line); border-radius:4px; display:block; }
   .doc { display:block; width:48px; height:48px; line-height:48px; text-align:center; font-size:13px; border:1px solid var(--line); border-radius:4px; }
   tr.detail img { width:auto; height:auto; max-width:100%; }
@@ -96,6 +97,7 @@
   <section id="sheet" hidden>
     <h2 id="sheetTitle" tabindex="-1">Receipts</h2>
     <p id="sheetMeta"></p>
+    <button type="button" id="acceptAllBtn" hidden></button>
     <table aria-labelledby="sheetTitle">
       <thead>
         <tr><th>No.</th><th>Photo</th><th>Date</th><th>Country</th><th>Category</th><th>Currency</th><th>Amount</th><th>In SGD</th><th>Checked</th></tr>
@@ -117,6 +119,8 @@ const receipts = [];   // in claim order
 const rates = new Map();   // "<CODE>:<YYYY-MM>" -> { state: 'pending' | 'ok' | 'error', rate }
 const SGD_TEXT = { incomplete: '–', pending: 'rate…', error: 'no rate' };
 const queue = [];      // files waiting, reading, read and waiting for the lists
+let joined = 0;              // receipts that joined since the queue was last empty
+let summaryCount = null;     // while the status shows the read summary: the receipts it counts
 
 // Chrome may restore form values on a reload; nothing in the header is kept between page loads.
 const HEADER_AT_LOAD = {
@@ -148,6 +152,7 @@ function showClaimSummary() {
 showClaimSummary();
 
 function setStatus(text, opts = {}) {
+  summaryCount = null;
   const line = $('status');
   line.className = opts.error ? 'error' : '';
   line.replaceChildren();
@@ -163,6 +168,20 @@ function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
   return node;
+}
+
+function readSummaryText(read, flagged, ready) {
+  if (!read) return '';
+  let text = `All ${read} receipt${read === 1 ? '' : 's'} read.`;
+  if (flagged) text += ` ${flagged} ${flagged === 1 ? 'needs' : 'need'} a look at the top of the table.`;
+  if (ready) text += ` Check ${flagged ? 'the rest' : 'them'} against their photos, then accept ${ready} unflagged.`;
+  return text;
+}
+
+function acceptedText(accepted, stillUnchecked) {
+  return `Accepted ${accepted} receipt${accepted === 1 ? '' : 's'}.` + (stillUnchecked
+    ? ` ${stillUnchecked} still ${stillUnchecked === 1 ? 'needs' : 'need'} a look at the top of the table.`
+    : ' Every receipt is checked; download when ready.');
 }
 
 function readingText(n) {
@@ -281,15 +300,17 @@ function createRow(r) {
   const description = el('input', { autocomplete: 'off', value: r.description });
   const remarks = el('textarea', { rows: 3, value: r.remarks });
   const close = el('button', { type: 'button', textContent: 'Close' });
+  const checkbox = el('input', { type: 'checkbox' });
   country.value = r.country;
   category.value = r.category;
   // A date that is not YYYY-MM-DD, a country or category off the lists: the control shows empty, so the row holds empty.
   Object.assign(r, { date: date.value, country: country.value, category: category.value, amount: parseAmount(amount.value) });
-  r.controls = { photo, date, country, category, currency, amount, preview };
+  r.controls = { photo, date, country, category, currency, amount, preview, checkbox };
+  r.checkCell = el('td', {}, checkbox);
   r.no = el('td', { className: 'no' });
   r.sgd = el('td', { className: 'num sgd' });
   r.tr = el('tr', { className: 'receipt' }, r.no, el('td', {}, photo), el('td', {}, date), el('td', {}, country),
-    el('td', {}, category), el('td', {}, currency), el('td', { className: 'num' }, amount), r.sgd, el('td'));
+    el('td', {}, category), el('td', {}, currency), el('td', { className: 'num' }, amount), r.sgd, r.checkCell);
   r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 },
     preview,
     el('a', { href: r.picture, target: '_blank', rel: 'noopener', textContent: 'Open full size' }),
@@ -333,6 +354,7 @@ function createRow(r) {
   });
   description.addEventListener('input', () => edit('description', description.value));
   remarks.addEventListener('input', () => edit('remarks', remarks.value));
+  checkbox.addEventListener('change', () => edit('checked', checkbox.checked));
   photo.addEventListener('click', () => {
     r.detail.hidden = !r.detail.hidden;
     photo.ariaExpanded = String(!r.detail.hidden);
@@ -354,6 +376,7 @@ function labelRow(r, n) {
   for (const img of [...r.tr.querySelectorAll('img'), ...r.detail.querySelectorAll('img')]) img.alt = `Receipt photo: ${name}`;
   if (r.isPdf) r.controls.preview.ariaLabel = `Receipt ${name}`;
   for (const [key, column] of COLUMN_LABELS) r.controls[key].ariaLabel = `${column}, No. ${n}`;
+  r.controls.checkbox.ariaLabel = `Checked, No. ${n}, ${name}`;
 }
 
 // Moves only the nodes out of order: moving a node takes focus from the control inside it.
@@ -390,6 +413,47 @@ function sgdState(r, month = claimMonth(receipts.map((x) => x.date))) {
   return { state: 'ok', value: (r.amount * source.rate) / sgd.rate };
 }
 
+// RCP-4 part A puts the flag rules here; a test may replace window.rowFlags.
+function rowFlags(receipt) {
+  return [];
+}
+
+function isDone(r) {
+  return r.checked && sgdState(r).state === 'ok' && rowFlags(r).length === 0;
+}
+
+function acceptable() {
+  return receipts.filter((r) => !r.checked && rowFlags(r).length === 0 && sgdState(r).state === 'ok');
+}
+
+function downloadState() {
+  const n = receipts.length;
+  if (!n && !queue.length) return { disabled: true, label: 'Download claim' };
+  if (queue.length) return { disabled: true, label: 'Reading receipts…' };
+  const open = receipts.filter((r) => !isDone(r)).length;
+  if (open) return { disabled: true, label: `${open} to check` };
+  return { disabled: false, label: `Download · ${n} receipt${n === 1 ? '' : 's'}` };
+}
+
+function groupRow() {
+  return el('tr', { className: 'group' },
+    el('th', { colSpan: 9 }, el('span', { className: 'title' }), ' ', el('span', { className: 'hint' })));
+}
+const needsGroup = groupRow();
+const okGroup = groupRow();
+
+function setGroup(row, title, hint) {
+  row.querySelector('.title').textContent = title;
+  row.querySelector('.hint').textContent = hint;
+}
+
+// Rewritten while it shows, so it follows rates that arrive after the last receipt joined.
+function showSummary(count) {
+  const text = readSummaryText(count, receipts.filter((r) => rowFlags(r).length).length, acceptable().length);
+  if ($('status').textContent !== text) setStatus(text);
+  summaryCount = count;
+}
+
 function sheetMetaText(month) {
   const n = receipts.length;
   const months = receipts.map((r) => r.date.slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m));
@@ -400,13 +464,38 @@ function sheetMetaText(month) {
 function render() {
   const month = claimMonth(receipts.map((r) => r.date));
   receipts.forEach((r, i) => labelRow(r, i + 1));
+  const flagged = receipts.filter((r) => rowFlags(r).length);
+  const unflagged = receipts.filter((r) => !flagged.includes(r));
   for (const r of receipts) {
     const { state, value } = sgdState(r, month);
     r.sgd.dataset.state = state;
     r.sgd.textContent = state === 'ok' ? formatSgd(value) : SGD_TEXT[state];
+    const { checkbox } = r.controls;
+    checkbox.checked = r.checked;
+    checkbox.disabled = state !== 'ok';
+    // A flagged row gets its own Accept in RCP-4 part A; until then it has no checkbox.
+    if (flagged.includes(r)) checkbox.remove();
+    else if (checkbox.parentNode !== r.checkCell) r.checkCell.prepend(checkbox);
   }
   $('sheetMeta').textContent = sheetMetaText(month);
-  place($('rows'), receipts.flatMap((r) => [r.tr, r.detail]));
+  const nodes = [];
+  if (flagged.length) {
+    setGroup(needsGroup, `Needs a look · ${flagged.length}`, 'Fix what is red, compare possible duplicates, then accept.');
+    nodes.push(needsGroup, ...flagged.flatMap((r) => [r.tr, r.detail]));
+    if (unflagged.length) {
+      setGroup(okGroup, `No issues found · ${unflagged.length}`,
+        `${unflagged.filter((r) => r.checked).length} of ${unflagged.length} checked`);
+      nodes.push(okGroup);
+    }
+  }
+  nodes.push(...unflagged.flatMap((r) => [r.tr, r.detail]));
+  place($('rows'), nodes);
+  const ready = acceptable().length;
+  $('acceptAllBtn').hidden = !ready;
+  $('acceptAllBtn').textContent = `Accept ${ready} unflagged`;
+  const download = downloadState();
+  $('downloadBtn').disabled = download.disabled;
+  $('downloadLabel').textContent = download.label;
   $('empty').hidden = receipts.length > 0;
   $('sheet').hidden = receipts.length === 0;
   for (const entry of queue) {
@@ -415,11 +504,17 @@ function render() {
   }
   place($('queue'), queue.map((entry) => entry.li));
   $('queue').hidden = queue.length === 0;
+  if (summaryCount !== null) showSummary(summaryCount);
 }
 
-// The queue's events are the only writers of the reading status.
+// The queue's events are the only writers of the reading and summary status.
 function queueStatus() {
-  setStatus(queue.length ? readingText(queue.length) : '', { progress: true });
+  if (queue.length) {
+    setStatus(readingText(queue.length), { progress: true });
+    return;
+  }
+  showSummary(joined);
+  joined = 0;
 }
 
 function pump() {
@@ -445,6 +540,7 @@ async function read(entry) {
   const receipt = toReceipt(data, entry.file, sha256);
   createRow(receipt);
   receipts.push(receipt);
+  joined += 1;
   pump();
 }
 
@@ -471,6 +567,15 @@ fileInput.addEventListener('change', () => {
   drop.classList.remove('over');
 }));
 drop.addEventListener('drop', (event) => addFiles([...event.dataTransfer.files]));
+
+$('acceptAllBtn').addEventListener('click', () => {
+  const accepted = acceptable();
+  for (const r of accepted) r.checked = true;
+  render();
+  const stillUnchecked = receipts.filter((r) => !r.checked).length;
+  setStatus(acceptedText(accepted.length, stillUnchecked));
+  (stillUnchecked ? $('sheetTitle') : $('downloadBtn')).focus();
+});
 
 fetch('/api/health').then((r) => r.json()).then((h) => {
   const pill = document.getElementById('health');

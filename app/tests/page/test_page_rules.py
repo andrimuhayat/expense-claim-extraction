@@ -54,3 +54,23 @@ def test_reading_text_counts_receipts(page):
         "Reading 1 receipt… about 8 seconds each, 2 at a time. Each one joins the table once read.",
         "Reading 3 receipts… about 8 seconds each, 2 at a time. Each one joins the table once read.",
     ]
+
+
+def test_read_and_accept_texts_follow_the_ticket_plurals(page):
+    page.goto("/")
+    read = page.evaluate("cs => cs.map(([n, k, r]) => readSummaryText(n, k, r))",
+                         [[1, 0, 1], [4, 1, 3], [4, 2, 0], [2, 0, 0], [0, 0, 0]])
+    assert read == [
+        "All 1 receipt read. Check them against their photos, then accept 1 unflagged.",
+        "All 4 receipts read. 1 needs a look at the top of the table. Check the rest against their photos, "
+        "then accept 3 unflagged.",
+        "All 4 receipts read. 2 need a look at the top of the table.",
+        "All 2 receipts read.",
+        "",
+    ]
+    accepted = page.evaluate("cs => cs.map(([n, k]) => acceptedText(n, k))", [[1, 0], [3, 1], [2, 2]])
+    assert accepted == [
+        "Accepted 1 receipt. Every receipt is checked; download when ready.",
+        "Accepted 3 receipts. 1 still needs a look at the top of the table.",
+        "Accepted 2 receipts. 2 still need a look at the top of the table.",
+    ]

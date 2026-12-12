@@ -6,7 +6,8 @@ from pathlib import Path
 import pypdfium2
 from playwright.sync_api import expect
 
-SAMPLE_01 = Path(__file__).resolve().parents[3] / "samples" / "receipt-01-cafe-myr.png"
+SAMPLES = sorted((Path(__file__).resolve().parents[3] / "samples").glob("receipt-0*"))
+SAMPLE_01 = SAMPLES[0]
 META_TAIL = ", from most of the receipts: the form's Month and the Bank Indonesia rates for every amount."
 
 
@@ -37,6 +38,10 @@ def blank_pdf(sizes):
         return buffer.getvalue()
     finally:
         document.close()
+
+
+def msg(page):
+    return page.locator("#status .msg")
 
 
 def rate_requests(page):
@@ -212,3 +217,82 @@ def test_a_pdf_named_file_the_server_did_not_render_previews_as_a_document(claim
     expect(photo(claim_page, 1).locator("img")).to_have_count(0)
     photo(claim_page, 1).click()
     expect(detail(claim_page, 1).locator('object[type="application/pdf"]')).to_have_attribute("aria-label", "Receipt Shop")
+
+
+def test_accept_checks_every_converted_row_and_enables_download(claim_page, model):
+    claim_page.set_input_files("#fileInput", SAMPLES[:3])
+    expect(claim_page.locator("tr.receipt td.sgd")).to_have_text(["3.94"] * 3)
+    accept, download = claim_page.locator("#acceptAllBtn"), claim_page.locator("#downloadBtn")
+    expect(accept).to_have_text("Accept 3 unflagged")
+    expect(download).to_be_disabled()
+    expect(claim_page.locator("#downloadLabel")).to_have_text("3 to check")
+    expect(msg(claim_page)).to_have_text("All 3 receipts read. Check them against their photos, then accept 3 unflagged.")
+    expect(claim_page.locator("#rows tr.group")).to_have_count(0)
+    accept.click()
+    expect(accept).to_be_hidden()
+    for no in (1, 2, 3):
+        expect(claim_page.get_by_label(f"Checked, No. {no}, Shop", exact=True)).to_be_checked()
+    assert claim_page.evaluate("() => receipts.map(r => r.touched)") == [False] * 3
+    expect(download).to_be_enabled()
+    expect(claim_page.locator("#downloadLabel")).to_have_text("Download · 3 receipts")
+    expect(msg(claim_page)).to_have_text("Accepted 3 receipts. Every receipt is checked; download when ready.")
+    expect(download).to_be_focused()
+
+
+def test_a_flagged_row_sits_under_needs_a_look_above_the_unflagged_group(claim_page, model):
+    claim_page.evaluate("() => { window.rowFlags = r => r === receipts[0] ? ['synthetic flag'] : []; }")
+    claim_page.set_input_files("#fileInput", SAMPLES[:4])
+    expect(claim_page.locator("tr.receipt td.sgd")).to_have_text(["3.94"] * 4)
+    expect(claim_page.locator("#rows tr.group .title")).to_have_text(["Needs a look · 1", "No issues found · 3"])
+    expect(claim_page.locator("#rows tr.group .hint")).to_have_text(
+        ["Fix what is red, compare possible duplicates, then accept.", "0 of 3 checked"])
+    order = claim_page.eval_on_selector_all(
+        "#rows > tr:not(.detail)", "trs => trs.map(tr => tr.matches('.group') ? 'group' : tr.querySelector('td.no').textContent)")
+    assert order == ["group", "01", "group", "02", "03", "04"]
+    expect(claim_page.locator("tr.receipt").first.locator('input[type="checkbox"]')).to_have_count(0)
+    expect(msg(claim_page)).to_have_text("All 4 receipts read. 1 needs a look at the top of the table. "
+                                         "Check the rest against their photos, then accept 3 unflagged.")
+    expect(claim_page.locator("#acceptAllBtn")).to_have_text("Accept 3 unflagged")
+    expect(claim_page.locator("#downloadLabel")).to_have_text("4 to check")
+    claim_page.locator("#acceptAllBtn").click()
+    expect(claim_page.locator("#rows tr.group .hint").nth(1)).to_have_text("3 of 3 checked")
+    expect(claim_page.locator("#downloadLabel")).to_have_text("1 to check")
+    expect(msg(claim_page)).to_have_text("Accepted 3 receipts. 1 still needs a look at the top of the table.")
+    expect(claim_page.locator("#sheetTitle")).to_be_focused()
+
+
+def test_a_checkbox_waits_for_a_converted_amount_and_an_edit_never_unchecks(claim_page, add_samples, hold):
+    held = hold(re.compile(r"/api/rates\?"))
+    add_samples(1)
+    box = claim_page.get_by_label("Checked, No. 1, Shop", exact=True)
+    expect(box).to_be_disabled()
+    held.release()
+    expect(box).to_be_enabled()
+    assert claim_page.evaluate("() => receipts[0].touched") is False
+    box.check()
+    assert claim_page.evaluate("() => receipts[0].touched") is True
+    expect(claim_page.locator("#downloadLabel")).to_have_text("Download · 1 receipt")
+    expect(claim_page.locator("#downloadBtn")).to_be_enabled()
+    field(claim_page, "Amount", 1).fill("20")
+    expect(box).to_be_checked()
+    field(claim_page, "Amount", 1).fill("")
+    expect(sgd(claim_page, 1)).to_have_text("–")
+    expect(box).to_be_checked()
+    expect(box).to_be_disabled()
+    expect(claim_page.locator("#downloadLabel")).to_have_text("1 to check")
+    expect(claim_page.locator("#downloadBtn")).to_be_disabled()
+
+
+def test_download_label_follows_the_first_matching_situation(claim_page, model, hold):
+    label, download = claim_page.locator("#downloadLabel"), claim_page.locator("#downloadBtn")
+    expect(label).to_have_text("Download claim")
+    expect(download).to_be_disabled()
+    held = hold(re.compile(r"/api/extract$"))
+    claim_page.set_input_files("#fileInput", SAMPLE_01)
+    expect(label).to_have_text("Reading receipts…")
+    expect(download).to_be_disabled()
+    held.release()
+    expect(label).to_have_text("1 to check")
+    claim_page.get_by_label("Checked, No. 1, Shop", exact=True).check()
+    expect(label).to_have_text("Download · 1 receipt")
+    expect(download).to_be_enabled()
