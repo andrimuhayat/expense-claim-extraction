@@ -198,3 +198,48 @@ def test_response_fields_carry_the_new_fields_but_not_the_raw_reply():
     assert list(r.response_fields()) == [
         "vendor", "date", "amount", "currency", "remarks", "category", "description", "country_of_booking"]
     assert list(r.as_dict()) == ["vendor", "date", "amount", "currency", "remarks"]
+
+
+def test_prompt_embeds_the_category_and_country_lists():
+    for value in lists.CATEGORIES + lists.COUNTRIES_OF_BOOKING:
+        assert value in vision._PROMPT
+    assert str(lists.CATEGORIES) in vision._PROMPT
+    assert str(lists.COUNTRIES_OF_BOOKING) in vision._PROMPT
+    for phrase in ("country_of_booking", "category", "check-in", "Meal"):
+        assert phrase in vision._PROMPT
+
+
+def test_missing_key_message_points_to_app_env(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    with pytest.raises(vision.ExtractionError) as info:
+        vision.extract_receipt_images([("image/png", b"x")])
+    assert str(info.value) == vision.MISSING_KEY_MESSAGE == "GEMINI_API_KEY is not set. Add it to app/.env."
+
+
+def raising(exc):
+    def post(*args, **kwargs):
+        raise exc
+    return post
+
+
+def test_unreachable_gemini_names_the_endpoint_and_retry(monkeypatch):
+    monkeypatch.setattr(vision.requests, "post", raising(requests.ConnectionError("Bearer test-key refused")))
+    with pytest.raises(vision.ExtractionError) as info:
+        vision.extract_receipt_images([("image/png", b"x")])
+    assert str(info.value) == ("Can't reach Gemini at https://generativelanguage.googleapis.com/v1beta/openai "
+                               "(ConnectionError). Check the network connection and press Retry.")
+
+
+def test_gemini_error_status_reads_as_could_not_read(monkeypatch):
+    monkeypatch.setattr(vision.requests, "post", lambda *a, **k: FakeResponse(
+        status_code=400, body=[{"error": {"message": "API key not valid."}}]))
+    with pytest.raises(vision.ExtractionError) as info:
+        vision.extract_receipt_images([("image/png", b"x")])
+    assert str(info.value) == "Gemini could not read the receipt: 400: API key not valid."
+
+
+def test_other_request_failure_names_only_its_type(monkeypatch):
+    monkeypatch.setattr(vision.requests, "post", raising(requests.ReadTimeout("Bearer test-key slow")))
+    with pytest.raises(vision.ExtractionError) as info:
+        vision.extract_receipt_images([("image/png", b"x")])
+    assert str(info.value) == "Gemini could not read the receipt: ReadTimeout"

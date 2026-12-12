@@ -22,13 +22,25 @@ load_dotenv(Path(__file__).parent / ".env")
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 DEFAULT_MODEL = "gemini-3.5-flash"
 
+MISSING_KEY_MESSAGE = "GEMINI_API_KEY is not set. Add it to app/.env."
+
 _PROMPT = (
-    "You read one receipt image. Reply with strict JSON only, no markdown fences, "
-    "with these keys: "
-    '{"vendor": string, "date": "YYYY-MM-DD", "amount": number, '
-    '"currency": "3-letter code", "remarks": string}. '
-    "amount is the total paid. remarks is one short phrase (under 80 characters) "
-    "that says what the expense was. Use null for a field the receipt does not show. "
+    "You read one receipt. Reply with strict JSON only, no markdown fences, with these keys: "
+    '{"vendor": string, "date": "YYYY-MM-DD", "amount": number, "currency": "3-letter code", '
+    '"category": string, "country_of_booking": string, "remarks": string}. '
+    "amount is the total paid. "
+    "category is one value from this list, the single closest one, never a new value, and always filled, "
+    f"even when other fields are unreadable: {lists.CATEGORIES}. "
+    "Restaurant meals and food delivery orders are always the category Meal. "
+    "For a hotel stay, date is the check-in date; when the receipt shows no stay dates, "
+    "the payment or booking date. "
+    "country_of_booking is the receipt's country: the country of the vendor or venue the receipt comes from "
+    "(its address or where it operates), never the payer's country or the country of the payment currency; "
+    f"one value from this list, or null when none fits: {lists.COUNTRIES_OF_BOOKING}. "
+    "Use null for a field the receipt does not show, except category. "
+    "remarks is one short natural phrase under 80 characters that says what the expense was and names "
+    "the vendor, for example \"KLIA Ekspres train, KL Sentral to KLIA T1\" or \"Lunch at O'Briens, KLIA airport\"; "
+    "no payment method, card details, tax, VAT, service charges, totals, or receipt, booking or order numbers. "
     "State only what the receipt shows."
 )
 
@@ -85,7 +97,7 @@ def extract_receipt_images(images: list[tuple[str, bytes]], timeout: int = 60) -
     """Sends one receipt as one or more (media_type, bytes) images."""
     cfg = settings()
     if not cfg["api_key"]:
-        raise ExtractionError("GEMINI_API_KEY is empty. Put the key in app/.env and restart the app.")
+        raise ExtractionError(MISSING_KEY_MESSAGE)
     if not images:
         raise ExtractionError("No receipt image to read.")
     content = [{"type": "text", "text": _PROMPT}] + [
@@ -98,6 +110,7 @@ def extract_receipt_images(images: list[tuple[str, bytes]], timeout: int = 60) -
         "messages": [{"role": "user", "content": content}],
         "response_format": {"type": "json_object"},
     }
+    # Error texts name only the exception type: the exception text can carry the key.
     try:
         response = requests.post(
             f"{cfg['base_url']}/chat/completions",
@@ -105,10 +118,13 @@ def extract_receipt_images(images: list[tuple[str, bytes]], timeout: int = 60) -
             json=payload,
             timeout=timeout,
         )
+    except requests.ConnectionError as exc:
+        raise ExtractionError(f"Can't reach Gemini at {cfg['base_url']} ({type(exc).__name__}). "
+                              "Check the network connection and press Retry.") from exc
     except requests.RequestException as exc:
-        raise ExtractionError(f"Can't reach Gemini at {cfg['base_url']}: {type(exc).__name__}.") from exc
+        raise ExtractionError(f"Gemini could not read the receipt: {type(exc).__name__}") from exc
     if response.status_code != 200:
-        raise ExtractionError(f"Gemini answered {response.status_code}: {_error_text(response)}")
+        raise ExtractionError(f"Gemini could not read the receipt: {response.status_code}: {_error_text(response)}")
     try:
         text = response.json()["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
