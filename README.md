@@ -49,12 +49,14 @@ GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 | Path | What it holds |
 |---|---|
 | `app/main.py` | FastAPI app: `GET /`, `GET /api/health`; includes the routers of `app/api/` |
-| `app/api/receipts.py` | `POST /api/extract`, `GET /api/receipts/{id}/image` (RCP-1 extends it) |
+| `app/api/receipts.py` | `POST /api/extract`, and `GET /api/receipts/{id}/image` through `find_stored_image` (ids `[A-Za-z0-9-]{1,64}`) |
 | `app/api/rates.py` | `GET /api/rates`: Bank Indonesia's highest Sell rate of a claim month per currency |
-| `app/api/claims.py` | no route yet; RCP-5 adds `POST /api/claims` and `POST /api/claim` |
+| `app/api/claims.py` | `POST /api/claims` (whole claim) and `POST /api/claim` (one receipt) return the Excel claim file |
 | `app/vision.py` | the Gemini call and the parser for its answer |
 | `app/bi_rates.py` | Bank Indonesia Kurs Transaksi Sell rates through Playwright in the installed Google Chrome, closed months cached in `app/.bi_daily_cache.json` |
 | `app/convert.py` | claim month, conversion to SGD through IDR, rate per target |
+| `app/xlsx_writer.py` | the claim-file writer: fills a copy of the template with the header, the rate table H2:I9, one formula row per receipt and the sign-off names, and puts each receipt's picture on the Receipt sheet |
+| `app/outputs/` | the claim files the routes build; git-ignored and created at start-up |
 | `app/static/index.html` | the page |
 | `app/tests/` | pytest suite; the Gemini call is stubbed and any network call fails the test |
 | `template/expense-claim-template.xlsx` | blank claim form: sheets Expenses, Expenses_for_Glints, Receipt, Lists |
