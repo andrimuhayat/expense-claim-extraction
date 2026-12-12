@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.drawing.image import Image
 
 import convert
 import lists
@@ -99,6 +100,24 @@ def _fill_claim_sheet(ws, header: ClaimHeader, items: list[tuple[Claim, Path]]) 
             ws[f"{column}{r}"] = value
 
 
+def _fit_image_to_cell(img, ws, row, column, margin=0.92):
+    row_height_pt = ws.row_dimensions[row].height or 15.0
+    col_width_units = ws.column_dimensions[column].width or 8.43
+    max_height_px = row_height_pt * (96 / 72) * margin
+    max_width_px = (col_width_units * 7 + 5) * margin
+    scale = min(max_width_px / img.width, max_height_px / img.height, 1.0)
+    img.width = int(img.width * scale)
+    img.height = int(img.height * scale)
+
+
+def _add_receipts(ws, items: list[tuple[Claim, Path]]) -> None:
+    ws._images = []
+    for i, (_, path) in enumerate(items):
+        img = Image(str(path))  # an unreadable file raises here; the endpoints answer 500
+        _fit_image_to_cell(img, ws, 11 + i, "B")
+        ws.add_image(img, f"B{11 + i}")
+
+
 def _widen(ws, columns: str) -> None:
     for letter in columns:
         longest = max((len(str(ws[f"{letter}{r}"].value)) for r in range(FIRST_ROW, LAST_ROW + 1)
@@ -155,6 +174,7 @@ def write_claims(template_path, output_path, items: list[tuple[Claim, Path]],
                                                  c.chargeable_other_entity, c.remarks)):
                 g[f"{column}{r}"] = value
         _widen(g, "IJKLNO")
+    _add_receipts(wb["Receipt"], items)
     wb.save(output_path)
     return output_path
 
