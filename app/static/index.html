@@ -606,7 +606,6 @@ function queueEntry(file) {
   return entry;
 }
 
-// Receipts in the table plus files in the queue never exceed MAX_ROWS.
 function removeReceipt(r) {
   const index = receipts.indexOf(r);
   receipts.splice(index, 1);
@@ -628,6 +627,7 @@ function undoRemove() {
   receipt.controls.remove.focus();
 }
 
+// Receipts in the table plus files in the queue never exceed MAX_ROWS.
 function addFiles(files) {
   const room = Math.max(0, MAX_ROWS - receipts.length - queue.length);
   queue.push(...files.slice(0, room).map(queueEntry));
