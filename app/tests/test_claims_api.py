@@ -276,3 +276,27 @@ def test_writer_value_error_text_is_kept_and_logged(outputs, tmp_path, caplog):
         r = client.post("/api/claims", json=body([item(rid)] * 55))
     assert r.json()["detail"].endswith("55 claims exceed the template's data range (rows 12-65, 54 max)")
     assert [rec.exc_info[0] for rec in caplog.records if rec.name == "main"] == [ValueError]
+
+
+def test_more_than_100_items_is_422_before_any_image_lookup(outputs, monkeypatch):
+    looked_up = []
+    monkeypatch.setattr(main, "_stored_image", lambda rid: looked_up.append(rid))
+    r = client.post("/api/claims", json=body([item("rid-1")] * 101))
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "items"]
+    assert looked_up == []
+
+
+@pytest.mark.parametrize("field", ["employee_name", "validated_by", "description", "remarks"])
+def test_text_over_1000_characters_is_422(outputs, tmp_path, field):
+    rid = stored(tmp_path, "rid-1")
+    long = "x" * 1001
+    payload = body([item(rid, **{field: long})]) if field in ("description", "remarks") else body(
+        [item(rid)], **{field: long})
+    r = client.post("/api/claims", json=payload)
+    assert r.status_code == 422
+    assert list(outputs.iterdir()) == []
+
+
+def test_single_claim_text_over_1000_characters_is_422(outputs, tmp_path):
+    payload = {**item(stored(tmp_path, "rid-1"), remarks="x" * 1001), "employee_name": "Alex Tan", "office": "SG"}
+    assert client.post("/api/claim", json=payload).status_code == 422

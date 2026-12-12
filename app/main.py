@@ -20,7 +20,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from pydantic import AfterValidator, BaseModel, Field, Strict
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, Strict
 
 import bi_rates
 import convert
@@ -174,7 +174,14 @@ def _currency_code(value: str) -> str:
 CurrencyCode = Annotated[str, AfterValidator(_currency_code)]
 
 
+# Request bounds. 100 items stays above the template's 54 rows: 55 to 100 items still reach the writer,
+# whose capacity error is check 7's 500.
+MAX_TEXT_LENGTH = 1000
+MAX_ITEMS = 100
+
+
 class ClaimItemIn(BaseModel):
+    model_config = ConfigDict(str_max_length=MAX_TEXT_LENGTH)
     receipt_id: str
     receipt_date: str
     description: str
@@ -192,6 +199,7 @@ class ClaimItemIn(BaseModel):
 
 
 class ClaimsRequest(BaseModel):
+    model_config = ConfigDict(str_max_length=MAX_TEXT_LENGTH)
     employee_name: str
     office: str
     claim_month: str
@@ -200,7 +208,7 @@ class ClaimsRequest(BaseModel):
     validated_by: str | None = None
     business_director: str | None = None
     director: str | None = None
-    items: list[ClaimItemIn]
+    items: Annotated[list[ClaimItemIn], Field(max_length=MAX_ITEMS)]
 
 
 class ClaimRequest(ClaimItemIn):
