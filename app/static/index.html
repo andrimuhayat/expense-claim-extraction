@@ -26,6 +26,7 @@
   .drop span { display:block; color:var(--muted); font-size:13px; }
   .drop .choose { color:var(--ink); text-decoration:underline; }
   #queue .state { color:var(--muted); }
+  #queue li[data-state="failed"] .state { color:var(--bad); }
   h2 { font-size:16px; margin:0; }
   #status { min-height:22px; margin:12px 0; color:var(--muted); }
   #status.error { color:var(--bad); }
@@ -109,6 +110,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const READERS = 2;
+const MAX_ROWS = 54;
 const OFFICE_CURRENCY = { ID: 'IDR', MY: 'MYR', SG: 'SGD' };
 const LISTS_ERROR = "Couldn't load the template lists. Is the app server still running?";
 const WHOLE_CURRENCIES = ['IDR', 'JPY', 'KRW', 'VND'];
@@ -117,6 +119,7 @@ let templateLists = { office_currency: OFFICE_CURRENCY };
 let headerChanged = false;
 const receipts = [];   // in claim order
 const rates = new Map();   // "<CODE>:<YYYY-MM>" -> { state: 'pending' | 'ok' | 'error', rate }
+const QUEUE_LABEL = { waiting: 'waiting', reading: 'reading…', read: 'reading…', failed: "couldn't read" };
 const SGD_TEXT = { incomplete: '–', pending: 'rate…', error: 'no rate' };
 const queue = [];      // files waiting, reading, read and waiting for the lists
 let joined = 0;              // receipts that joined since the queue was last empty
@@ -182,6 +185,14 @@ function acceptedText(accepted, stillUnchecked) {
   return `Accepted ${accepted} receipt${accepted === 1 ? '' : 's'}.` + (stillUnchecked
     ? ` ${stillUnchecked} still ${stillUnchecked === 1 ? 'needs' : 'need'} a look at the top of the table.`
     : ' Every receipt is checked; download when ready.');
+}
+
+function failedText(n, detail) {
+  return `${n} receipt${n === 1 ? '' : 's'} couldn't be read: ${detail}`;
+}
+
+function capacityText(leftOut) {
+  return `The claim template holds ${MAX_ROWS} receipts; ${leftOut} file${leftOut === 1 ? '' : 's'} left out.`;
 }
 
 function readingText(n) {
@@ -429,7 +440,8 @@ function acceptable() {
 function downloadState() {
   const n = receipts.length;
   if (!n && !queue.length) return { disabled: true, label: 'Download claim' };
-  if (queue.length) return { disabled: true, label: 'Reading receipts…' };
+  if (queue.some((entry) => entry.state !== 'failed')) return { disabled: true, label: 'Reading receipts…' };
+  if (queue.length) return { disabled: true, label: `${queue.length} unread: retry or remove` };
   const open = receipts.filter((r) => !isDone(r)).length;
   if (open) return { disabled: true, label: `${open} to check` };
   return { disabled: false, label: `Download · ${n} receipt${n === 1 ? '' : 's'}` };
@@ -499,8 +511,12 @@ function render() {
   $('empty').hidden = receipts.length > 0;
   $('sheet').hidden = receipts.length === 0;
   for (const entry of queue) {
+    const failed = entry.state === 'failed';
     entry.li.dataset.state = entry.state;
-    entry.li.querySelector('.state').textContent = entry.state === 'waiting' ? 'waiting' : 'reading…';
+    entry.li.querySelector('.state').textContent = QUEUE_LABEL[entry.state];
+    if (failed) entry.li.title = entry.detail;
+    else entry.li.removeAttribute('title');
+    for (const button of entry.buttons) button.hidden = !failed;
   }
   place($('queue'), queue.map((entry) => entry.li));
   $('queue').hidden = queue.length === 0;
@@ -509,12 +525,13 @@ function render() {
 
 // The queue's events are the only writers of the reading and summary status.
 function queueStatus() {
-  if (queue.length) {
-    setStatus(readingText(queue.length), { progress: true });
-    return;
+  const failed = queue.filter((entry) => entry.state === 'failed');
+  if (queue.length > failed.length) setStatus(readingText(queue.length - failed.length), { progress: true });
+  else if (failed.length) setStatus(failedText(failed.length, failed[0].detail), { error: true });
+  else {
+    showSummary(joined);
+    joined = 0;
   }
-  showSummary(joined);
-  joined = 0;
 }
 
 function pump() {
@@ -528,14 +545,31 @@ function pump() {
   queueStatus();
 }
 
+function fail(entry, detail) {
+  Object.assign(entry, { state: 'failed', detail });
+  pump();
+}
+
 async function read(entry) {
   const body = new FormData();
   body.append('file', entry.file);
-  const [response, sha256] = await Promise.all([fetch('/api/extract', { method: 'POST', body }), sha256Hex(entry.file)]);
-  const data = await response.json();
+  let response, sha256;
+  try {
+    [response, sha256] = await Promise.all([fetch('/api/extract', { method: 'POST', body }), sha256Hex(entry.file)]);
+  } catch {
+    return fail(entry, 'The app did not answer.');
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    return fail(entry, typeof data.detail === 'string' && data.detail ? data.detail : 'The server could not read this receipt.');
+  }
   entry.state = 'read';
   pump();
-  await listsReady;
+  try {
+    await listsReady;
+  } catch {
+    return fail(entry, LISTS_ERROR);   // joining with empty selects would drop its country and category
+  }
   queue.splice(queue.indexOf(entry), 1);
   const receipt = toReceipt(data, entry.file, sha256);
   createRow(receipt);
@@ -544,12 +578,30 @@ async function read(entry) {
   pump();
 }
 
+function queueEntry(file) {
+  const entry = { file, state: 'waiting', detail: '' };
+  const retry = el('button', { type: 'button', textContent: 'Retry', ariaLabel: `Retry ${file.name}` });
+  const remove = el('button', { type: 'button', textContent: 'Remove', ariaLabel: `Remove ${file.name}` });
+  retry.addEventListener('click', () => {
+    entry.state = 'waiting';
+    pump();
+  });
+  remove.addEventListener('click', () => {
+    queue.splice(queue.indexOf(entry), 1);
+    pump();
+  });
+  entry.buttons = [retry, remove];
+  entry.li = el('li', {}, el('span', { className: 'name', textContent: file.name }), ' ',
+    el('span', { className: 'state' }), ' ', retry, ' ', remove);
+  return entry;
+}
+
+// Receipts in the table plus files in the queue never exceed MAX_ROWS.
 function addFiles(files) {
-  for (const file of files) {
-    queue.push({ file, state: 'waiting', detail: '',
-      li: el('li', {}, el('span', { className: 'name', textContent: file.name }), ' ', el('span', { className: 'state' })) });
-  }
+  const room = Math.max(0, MAX_ROWS - receipts.length - queue.length);
+  queue.push(...files.slice(0, room).map(queueEntry));
   pump();
+  if (files.length > room) setStatus(capacityText(files.length - room), { error: true });
 }
 
 const fileInput = $('fileInput');

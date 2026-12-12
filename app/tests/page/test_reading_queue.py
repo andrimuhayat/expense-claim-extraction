@@ -3,11 +3,13 @@ import hashlib
 import re
 from pathlib import Path
 
+import pytest
 from playwright.sync_api import expect
 
 SAMPLES = Path(__file__).resolve().parents[3] / "samples"
 FIRST_THREE = [SAMPLES / name for name in ("receipt-01-cafe-myr.png", "receipt-02-taxi-idr.png",
                                            "receipt-03-software-usd.png")]
+LISTS_ERROR = "Couldn't load the template lists. Is the app server still running?"
 DROP_TEXT = ("Drop the month's photos or PDFs here, or choose them all at once. "
              "Each one is read in about 8 seconds and joins the table below.")
 EMPTY_TEXT = ("Add every receipt for the claim at once. Each one lands in a table with its date, country, category "
@@ -16,6 +18,10 @@ EMPTY_TEXT = ("Add every receipt for the claim at once. Each one lands in a tabl
 
 def field(page, column, no):
     return page.get_by_label(f"{column}, No. {no}", exact=True)
+
+
+def msg(page):
+    return page.locator("#status .msg")
 
 
 def test_three_sample_images_join_as_rows_01_to_03_with_the_model_values(claim_page, model):
@@ -127,3 +133,59 @@ def test_the_drop_zone_takes_dropped_files_while_others_are_read(claim_page, mod
     expect(claim_page.locator("#drop")).to_contain_text("Choose files")
     held.release()
     expect(claim_page.locator("tr.receipt")).to_have_count(3)
+
+
+def test_a_failed_read_offers_retry_and_remove(claim_page, model):
+    model.error = "Synthetic read failure"
+    claim_page.set_input_files("#fileInput", FIRST_THREE[:2])
+    entries = claim_page.locator("#queue li")
+    expect(entries.locator(".state")).to_have_text(["couldn't read", "couldn't read"])
+    for i in (0, 1):
+        expect(entries.nth(i)).to_have_attribute("title", "Synthetic read failure")
+    expect(msg(claim_page)).to_have_text("2 receipts couldn't be read: Synthetic read failure")
+    expect(claim_page.locator("#status")).to_have_class("error")
+    expect(claim_page.locator("#downloadLabel")).to_have_text("2 unread: retry or remove")
+    expect(claim_page.locator("#downloadBtn")).to_be_disabled()
+    model.error = None
+    claim_page.get_by_role("button", name="Retry receipt-01-cafe-myr.png", exact=True).click()
+    expect(claim_page.locator("tr.receipt")).to_have_count(1)
+    expect(msg(claim_page)).to_have_text("1 receipt couldn't be read: Synthetic read failure")
+    claim_page.get_by_role("button", name="Remove receipt-02-taxi-idr.png", exact=True).click()
+    expect(claim_page.locator("#queue")).to_be_hidden()
+    expect(msg(claim_page)).to_have_text("All 1 receipt read. Check them against their photos, then accept 1 unflagged.")
+
+
+@pytest.mark.parametrize("answer, text", [
+    (lambda route: route.fulfill(status=500, content_type="text/plain", body="Internal Server Error"),
+     "The server could not read this receipt."),
+    (lambda route: route.abort(), "The app did not answer."),
+], ids=["no-detail", "no-answer"])
+def test_an_error_without_detail_or_answer_names_the_cause(claim_page, model, answer, text):
+    claim_page.route(re.compile(r"/api/extract$"), answer)
+    claim_page.set_input_files("#fileInput", FIRST_THREE[0])
+    expect(claim_page.locator("#queue li")).to_have_attribute("title", text)
+    expect(msg(claim_page)).to_have_text(f"1 receipt couldn't be read: {text}")
+
+
+def test_sixty_files_queue_54_and_report_6_left_out(claim_page, model, hold):
+    hold(re.compile(r"/api/extract$"))
+    payloads = [{"name": f"receipt-{i:02d}.png", "mimeType": "image/png", "buffer": b"\x89PNG\r\n\x1a\n"}
+                for i in range(1, 62)]
+    claim_page.set_input_files("#fileInput", payloads[:60])
+    expect(claim_page.locator("#queue li")).to_have_count(54)
+    expect(msg(claim_page)).to_have_text("The claim template holds 54 receipts; 6 files left out.")
+    expect(claim_page.locator("#status")).to_have_class("error")
+    claim_page.set_input_files("#fileInput", payloads[60:])
+    expect(claim_page.locator("#queue li")).to_have_count(54)
+    expect(msg(claim_page)).to_have_text("The claim template holds 54 receipts; 1 file left out.")
+
+
+def test_a_receipt_read_after_the_lists_failed_does_not_join(page, model):
+    page.route(re.compile(r"/api/countries$"), lambda route: route.fulfill(status=500, body=""))
+    page.goto("/")
+    expect(page.locator("body")).to_have_attribute("data-lists", "failed")
+    page.set_input_files("#fileInput", FIRST_THREE[0])
+    entry = page.locator("#queue li")
+    expect(entry.locator(".state")).to_have_text("couldn't read")
+    expect(entry).to_have_attribute("title", LISTS_ERROR)
+    expect(page.locator("tr.receipt")).to_have_count(0)

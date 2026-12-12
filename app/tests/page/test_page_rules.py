@@ -74,3 +74,13 @@ def test_read_and_accept_texts_follow_the_ticket_plurals(page):
         "Accepted 3 receipts. 1 still needs a look at the top of the table.",
         "Accepted 2 receipts. 2 still need a look at the top of the table.",
     ]
+
+
+def test_failure_and_capacity_texts_follow_the_ticket_plurals(page):
+    page.goto("/")
+    assert page.evaluate("[failedText(1, 'X'), failedText(2, 'X'), capacityText(1), capacityText(6)]") == [
+        "1 receipt couldn't be read: X",
+        "2 receipts couldn't be read: X",
+        "The claim template holds 54 receipts; 1 file left out.",
+        "The claim template holds 54 receipts; 6 files left out.",
+    ]
