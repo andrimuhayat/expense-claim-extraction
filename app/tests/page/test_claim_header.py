@@ -110,3 +110,26 @@ def test_a_failed_list_request_shows_the_lists_error(page, name):
     expect(page.locator("#status .msg")).to_have_text(LISTS_ERROR)
     expect(page.locator("#status")).to_have_class("error")
     expect(page.locator("body")).to_have_attribute("data-lists", "failed")
+
+
+def test_sign_off_status_follows_both_approver_fields(claim_page):
+    summary = claim_page.locator("#claimSummary")
+    expect(summary).to_have_text("Business Director and Director not set")
+    claim_page.locator("#claimPanel summary").click()
+    claim_page.locator("#business_director").fill("Sam Lee")
+    expect(summary).to_have_text("Director not set")
+    claim_page.locator("#director").fill("Jo Lim")
+    expect(summary).to_have_text("approvers set")
+    claim_page.locator("#business_director").fill("")
+    expect(summary).to_have_text("Business Director not set")
+    claim_page.locator("#director").fill("  ")
+    expect(summary).to_have_text("Business Director and Director not set")
+
+
+def test_sign_off_panel_starts_closed_with_validated_by_from_the_lists(claim_page):
+    assert claim_page.locator("#claimPanel").evaluate("el => el.open") is False
+    expect(claim_page.locator("#claimPanel summary")).to_have_text(re.compile(r"^Sign-off"))
+    expect(claim_page.locator("#validated_by")).to_have_value("Val Checker")
+    expect(claim_page.get_by_label("Validated by", exact=True)).to_have_count(1)
+    expect(claim_page.get_by_label("Business Director or Leader", exact=True)).to_have_value("")
+    expect(claim_page.get_by_label("Director", exact=True)).to_have_value("")

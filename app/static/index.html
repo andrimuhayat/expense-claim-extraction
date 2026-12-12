@@ -13,6 +13,7 @@
   .bar, header fieldset { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }
   header fieldset { margin:12px 0 0; }
   .field { display:flex; flex-direction:column; font-size:13px; }
+  #claimSummary { color:var(--muted); font-size:13px; }
   h1 { font-size:18px; margin:0; font-weight:600; }
   .pill { font-size:13px; padding:4px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); }
   .pill.ok { color:var(--ok); border-color:var(--ok); }
@@ -66,6 +67,12 @@
   </fieldset>
 </header>
 <main>
+  <details id="claimPanel">
+    <summary>Sign-off <span id="claimSummary"></span></summary>
+    <label class="field">Validated by <input id="validated_by"></label>
+    <label class="field">Business Director or Leader <input id="business_director"></label>
+    <label class="field">Director <input id="director"></label>
+  </details>
   <label class="drop" id="drop">
     <input type="file" id="files" accept="image/*" multiple>
     <strong>Drop receipt photos here, or choose files</strong>
@@ -92,6 +99,7 @@ let headerChanged = false;
 const HEADER_AT_LOAD = {
   employee_name: '', office: 'ID', payout_currency: 'IDR',
   client: '', project: '', project_code: '', chargeable: '', chargeable_other_entity: '',
+  validated_by: '', business_director: '', director: '',
 };
 for (const [id, value] of Object.entries(HEADER_AT_LOAD)) $(id).value = value;
 
@@ -103,6 +111,18 @@ $('payout_currency').addEventListener('change', () => { headerChanged = true; })
 $('chargeable').addEventListener('change', () => {
   $('otherWrap').hidden = $('chargeable').value !== templateLists.chargeable[1];
 });
+
+function claimSummaryText(businessDirector, director) {
+  const missing = [];
+  if (!businessDirector.trim()) missing.push('Business Director');
+  if (!director.trim()) missing.push('Director');
+  return missing.length ? missing.join(' and ') + ' not set' : 'approvers set';
+}
+function showClaimSummary() {
+  $('claimSummary').textContent = claimSummaryText($('business_director').value, $('director').value);
+}
+['business_director', 'director'].forEach((id) => $(id).addEventListener('input', showClaimSummary));
+showClaimSummary();
 
 function setStatus(text, opts = {}) {
   const line = $('status');
@@ -129,6 +149,7 @@ async function loadLists() {
   $('chargeable').append(...chargeable.map((value) => new Option(value)));
   $('clientList').append(...served.clients.map((name) => new Option(name)));
   $('projectList').append(...served.projects.map((name) => new Option(name)));
+  if (!$('validated_by').value) $('validated_by').value = served.validated_by;
   document.body.dataset.lists = 'ready';
 }
 
