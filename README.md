@@ -15,7 +15,7 @@ Everything else is in the tickets.
 
 ## Quick start
 
-Needs Python 3.11 or newer and `make`.
+Needs Python 3.11 or newer, `make` and Google Chrome (the page tests and the rate fetch drive it).
 
 ```bash
 make setup          # creates app/.venv, installs packages, copies app/.env.example to app/.env
@@ -57,8 +57,8 @@ GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 | `app/convert.py` | claim month, conversion to SGD through IDR, rate per target |
 | `app/xlsx_writer.py` | the claim-file writer: fills a copy of the template with the header, the rate table H2:I9, one formula row per receipt and the sign-off names, and puts each receipt's picture on the Receipt sheet |
 | `app/outputs/` | the claim files the routes build; git-ignored and created at start-up |
-| `app/static/index.html` | the page |
-| `app/tests/` | pytest suite; the Gemini call is stubbed and any network call fails the test |
+| `app/static/index.html` | the claim page: header form and review table (one file, inline CSS and JS) |
+| `app/tests/` | pytest suite; the Gemini call is stubbed and any network call fails the test; `app/tests/page/` drives the page in the installed Google Chrome, headless |
 | `template/expense-claim-template.xlsx` | blank claim form: sheets Expenses, Expenses_for_Glints, Receipt, Lists |
 | `samples/` | five synthetic receipts (MYR, IDR, USD, SGD; one as JPEG) |
 | `app/.bi_daily_cache.json` | Bank Indonesia daily Sell rates for September and October 2026 (MYR, SGD, USD; VND for October), the fixture for the rate tickets |

@@ -7,8 +7,14 @@
 <style>
   :root { --ink:#111; --muted:#5f6368; --line:#d8d8d8; --fill:#f2f2f2; --bad:#b3261e; --ok:#1e6b3a; }
   * { box-sizing: border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; font:15px/1.45 Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:#fff; }
-  header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-bottom:1px solid var(--line); }
+  header { padding:14px 24px; border-bottom:1px solid var(--line); }
+  .bar, header fieldset { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }
+  header fieldset { margin:12px 0 0; }
+  .field { display:flex; flex-direction:column; font-size:13px; }
+  #claimSummary { color:var(--muted); font-size:13px; }
+  #claimPanel { margin:0 0 12px; }
   h1 { font-size:18px; margin:0; font-weight:600; }
   .pill { font-size:13px; padding:4px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); }
   .pill.ok { color:var(--ok); border-color:var(--ok); }
@@ -18,105 +24,623 @@
   .drop.over, .drop:focus-within { border-color:var(--ink); }
   .drop input { position:absolute; opacity:0; width:1px; height:1px; }
   .drop strong { display:block; font-size:16px; }
-  .drop span { color:var(--muted); font-size:13px; }
+  .drop span { display:block; color:var(--muted); font-size:13px; }
+  .drop .choose { color:var(--ink); text-decoration:underline; }
+  #queue .state { color:var(--muted); }
+  #queue li[data-state="failed"] .state { color:var(--bad); }
+  h2 { font-size:16px; margin:0; }
   #status { min-height:22px; margin:12px 0; color:var(--muted); }
+  #status.error { color:var(--bad); }
   table { width:100%; border-collapse:collapse; }
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
   th { background:var(--fill); font-size:13px; font-weight:600; }
   td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  td.sgd[data-state="error"] { color:var(--bad); }
+  #sheetMeta { color:var(--muted); font-size:13px; }
+  tr.group .hint { color:var(--muted); font-weight:400; }
   td img { width:48px; height:48px; object-fit:cover; border:1px solid var(--line); border-radius:4px; display:block; }
-  tr.failed td { color:var(--bad); }
+  .doc { display:block; width:48px; height:48px; line-height:48px; text-align:center; font-size:13px; border:1px solid var(--line); border-radius:4px; }
+  tr.detail img { width:auto; height:auto; max-width:100%; }
   .empty { color:var(--muted); text-align:center; padding:28px 10px; }
 </style>
 </head>
-<body>
+<body data-lists="loading">
 <header>
-  <h1>Expense Claim</h1>
-  <span class="pill" id="health">Checking Gemini…</span>
+  <div class="bar">
+    <h1>Expense Claim</h1>
+    <label class="field">Employee <input id="employee_name" placeholder="Your full name" autocomplete="name"></label>
+    <label class="field">Office
+      <select id="office"><option>SG</option><option>MY</option><option selected>ID</option></select>
+    </label>
+    <label class="field">Reimburse in
+      <select id="payout_currency">
+        <option>SGD</option><option selected>IDR</option><option>MYR</option><option>USD</option><option>EUR</option>
+        <option>GBP</option><option>AUD</option><option>JPY</option><option>CNY</option><option>HKD</option>
+        <option>KRW</option><option>PHP</option><option>THB</option><option>VND</option><option>AED</option>
+      </select>
+    </label>
+    <span class="pill" id="health">Checking Gemini…</span>
+    <button type="button" id="downloadBtn" disabled><span id="downloadLabel">Download claim</span></button>
+  </div>
+  <fieldset>
+    <legend>Same on every receipt</legend>
+    <label class="field">Client <input id="client" list="clientList" placeholder="Client name" autocomplete="off"></label>
+    <datalist id="clientList"></datalist>
+    <label class="field">Project <input id="project" list="projectList" placeholder="Project name" autocomplete="off"></label>
+    <datalist id="projectList"></datalist>
+    <label class="field">Project code <input id="project_code" placeholder="Project code" autocomplete="off" spellcheck="false"></label>
+    <label class="field">Chargeable? <select id="chargeable"><option value="">Not set</option></select></label>
+    <label class="field" id="otherWrap" hidden>Which entity
+      <input id="chargeable_other_entity" placeholder="Entity name" autocomplete="off">
+    </label>
+  </fieldset>
 </header>
 <main>
-  <label class="drop" id="drop">
-    <input type="file" id="files" accept="image/*" multiple>
-    <strong>Drop receipt photos here, or choose files</strong>
-    <span>One photo per receipt</span>
-  </label>
+  <details id="claimPanel">
+    <summary>Sign-off <span id="claimSummary"></span></summary>
+    <label class="field">Validated by <input id="validated_by"></label>
+    <label class="field">Business Director or Leader <input id="business_director"></label>
+    <label class="field">Director <input id="director"></label>
+  </details>
+  <section id="files">
+    <label class="drop" id="drop">
+      <input type="file" id="fileInput" accept="image/*,.pdf" multiple>
+      <strong>Add receipts</strong>
+      <span>Drop the month's photos or PDFs here, or choose them all at once. Each one is read in about 8 seconds and joins the table below.</span>
+      <span class="choose">Choose files</span>
+    </label>
+    <ol id="queue" hidden></ol>
+  </section>
   <p id="status" role="status" aria-live="polite"></p>
-  <table aria-label="Receipts">
-    <thead>
-      <tr><th>No.</th><th>Receipt</th><th>Vendor</th><th>Date</th><th>Currency</th><th>Amount</th><th>Remarks</th></tr>
-    </thead>
-    <tbody id="rows">
-      <tr id="emptyRow"><td class="empty" colspan="7">Nothing on the claim yet.</td></tr>
-    </tbody>
-  </table>
+  <div id="empty" class="empty">
+    <h2>Nothing on the claim yet</h2>
+    <p>Add every receipt for the claim at once. Each one lands in a table with its date, country, category and amount. Rows that need you sit at the top; the rest take one click to accept.</p>
+  </div>
+  <section id="sheet" hidden>
+    <h2 id="sheetTitle" tabindex="-1">Receipts</h2>
+    <p id="sheetMeta"></p>
+    <button type="button" id="acceptAllBtn" hidden></button>
+    <table aria-labelledby="sheetTitle">
+      <thead>
+        <tr><th>No.</th><th>Photo</th><th>Date</th><th>Country</th><th>Category</th><th>Currency</th><th>Amount</th><th>In SGD</th><th>Checked</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
 </main>
 <script>
-const rows = document.getElementById('rows');
-const statusLine = document.getElementById('status');
-const drop = document.getElementById('drop');
-const picker = document.getElementById('files');
-let count = 0;
+const $ = (id) => document.getElementById(id);
+const READERS = 2;
+const MAX_ROWS = 54;
+const OFFICE_CURRENCY = { ID: 'IDR', MY: 'MYR', SG: 'SGD' };
+const LISTS_ERROR = "Couldn't load the template lists. Is the app server still running?";
+const WHOLE_CURRENCIES = ['IDR', 'JPY', 'KRW', 'VND'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+let templateLists = { office_currency: OFFICE_CURRENCY };
+let headerChanged = false;
+const receipts = [];   // in claim order
+const rates = new Map();   // "<CODE>:<YYYY-MM>" -> { state: 'pending' | 'ok' | 'error', rate }
+const QUEUE_LABEL = { waiting: 'waiting', reading: 'reading…', read: 'reading…', failed: "couldn't read" };
+const SGD_TEXT = { incomplete: '–', pending: 'rate…', error: 'no rate' };
+const queue = [];      // files waiting, reading, read and waiting for the lists
+let joined = 0;              // receipts that joined since the queue was last empty
+let summaryCount = null;     // while the status shows the read summary: the receipts it counts
+let lastRemoval = null;      // { receipt, index }: the one removal Undo puts back
 
-function cell(text, className) {
-  const td = document.createElement('td');
-  td.textContent = text == null || text === '' ? '—' : String(text);
-  if (className) td.className = className;
-  return td;
+// Chrome may restore form values on a reload; nothing in the header is kept between page loads.
+const HEADER_AT_LOAD = {
+  employee_name: '', office: 'ID', payout_currency: 'IDR',
+  client: '', project: '', project_code: '', chargeable: '', chargeable_other_entity: '',
+  validated_by: '', business_director: '', director: '',
+};
+for (const [id, value] of Object.entries(HEADER_AT_LOAD)) $(id).value = value;
+
+$('office').addEventListener('change', () => {
+  headerChanged = true;
+  $('payout_currency').value = templateLists.office_currency[$('office').value];
+});
+$('payout_currency').addEventListener('change', () => { headerChanged = true; });
+$('chargeable').addEventListener('change', () => {
+  $('otherWrap').hidden = $('chargeable').value !== templateLists.chargeable[1];
+});
+
+function claimSummaryText(businessDirector, director) {
+  const missing = [];
+  if (!businessDirector.trim()) missing.push('Business Director');
+  if (!director.trim()) missing.push('Director');
+  return missing.length ? missing.join(' and ') + ' not set' : 'approvers set';
+}
+function showClaimSummary() {
+  $('claimSummary').textContent = claimSummaryText($('business_director').value, $('director').value);
+}
+['business_director', 'director'].forEach((id) => $(id).addEventListener('input', showClaimSummary));
+showClaimSummary();
+
+function setStatus(text, opts = {}) {
+  summaryCount = null;
+  const line = $('status');
+  line.className = opts.error ? 'error' : '';
+  line.replaceChildren();
+  if (!text) return;
+  const msg = document.createElement('span');
+  msg.className = 'msg';
+  msg.textContent = text;
+  line.append(msg);
+  if (opts.progress) line.append(' ', document.createElement('progress'));
+  if (opts.undo) {
+    const undo = el('button', { type: 'button', textContent: 'Undo' });
+    undo.addEventListener('click', undoRemove);
+    line.append(' ', undo);
+  }
 }
 
-function addRow(receipt) {
-  const empty = document.getElementById('emptyRow');
-  if (empty) empty.remove();
-  count += 1;
-  const tr = document.createElement('tr');
-  tr.append(cell(count));
-  const pic = document.createElement('td');
-  if (receipt.image_url) {
-    const img = document.createElement('img');
-    img.src = receipt.image_url;
-    img.alt = 'Receipt ' + count;
-    pic.append(img);
-  } else {
-    pic.textContent = '—';
-  }
-  tr.append(pic);
-  if (receipt.error) {
-    tr.className = 'failed';
-    const td = cell(receipt.name + ': ' + receipt.error);
-    td.colSpan = 5;
-    tr.append(td);
-  } else {
-    const amount = receipt.amount == null ? null
-      : Number(receipt.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    tr.append(cell(receipt.vendor), cell(receipt.date), cell(receipt.currency), cell(amount, 'num'), cell(receipt.remarks));
-  }
-  rows.append(tr);
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
 }
 
-async function readOne(file) {
+function readSummaryText(read, flagged, ready) {
+  if (!read) return '';
+  let text = `All ${read} receipt${read === 1 ? '' : 's'} read.`;
+  if (flagged) text += ` ${flagged} ${flagged === 1 ? 'needs' : 'need'} a look at the top of the table.`;
+  if (ready) text += ` Check ${flagged ? 'the rest' : 'them'} against their photos, then accept ${ready} unflagged.`;
+  return text;
+}
+
+function acceptedText(accepted, stillUnchecked) {
+  return `Accepted ${accepted} receipt${accepted === 1 ? '' : 's'}.` + (stillUnchecked
+    ? ` ${stillUnchecked} still ${stillUnchecked === 1 ? 'needs' : 'need'} a look at the top of the table.`
+    : ' Every receipt is checked; download when ready.');
+}
+
+function failedText(n, detail) {
+  return `${n} receipt${n === 1 ? '' : 's'} couldn't be read: ${detail}`;
+}
+
+function capacityText(leftOut) {
+  return `The claim template holds ${MAX_ROWS} receipts; ${leftOut} file${leftOut === 1 ? '' : 's'} left out.`;
+}
+
+function readingText(n) {
+  return `Reading ${n} receipt${n === 1 ? '' : 's'}… about 8 seconds each, 2 at a time. Each one joins the table once read.`;
+}
+
+// "1.234,56" and "1,234.56": the later separator is the decimal mark. "12,5": a comma with 1 or 2 digits after it.
+function parseAmount(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  let text = String(value ?? '').replace(/\s/g, '');
+  const comma = text.lastIndexOf(','), dot = text.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) text = comma > dot ? text.replace(/\./g, '').replace(',', '.') : text.replace(/,/g, '');
+  else if (comma >= 0) text = /^\d+,\d{1,2}$/.test(text) ? text.replace(',', '.') : text.replace(/,/g, '');
+  return /^(\d+\.?\d*|\.\d+)$/.test(text) ? Number(text) : null;
+}
+
+function formatAmount(value, currency) {
+  return value.toFixed(WHOLE_CURRENCIES.includes(currency) ? 0 : 2);
+}
+
+function formatSgd(value) {
+  return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// The rule of convert.claim_month: the month with most receipts, a tie going to the later month.
+function claimMonth(dates) {
+  const counts = {};
+  for (const date of dates) {
+    const month = String(date || '').slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(month)) counts[month] = (counts[month] || 0) + 1;
+  }
+  return Object.keys(counts).reduce((best, m) =>
+    (!best || counts[m] > counts[best] || (counts[m] === counts[best] && m > best) ? m : best), '');
+}
+
+function monthLabel(month) {
+  return MONTH_NAMES[Number(month.slice(5, 7)) - 1] + ' ' + month.slice(0, 4);
+}
+
+function monthSpan(months) {
+  const sorted = [...new Set(months)].sort();
+  const oneYear = sorted.every((m) => m.slice(0, 4) === sorted[0].slice(0, 4));
+  const names = sorted.map((m) => (oneYear ? MONTH_NAMES[Number(m.slice(5, 7)) - 1] : monthLabel(m)));
+  const text = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.join('');
+  return oneYear && sorted.length ? text + ' ' + sorted[0].slice(0, 4) : text;
+}
+
+async function getJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(url + ' answered ' + response.status);
+  return response.json();
+}
+
+async function loadLists() {
+  const [categories, chargeable, countries, served] = await Promise.all(
+    ['/api/categories', '/api/chargeable-options', '/api/countries', '/api/lists'].map(getJson));
+  templateLists = { categories, chargeable, countries, ...served };
+  if (!headerChanged) $('payout_currency').value = templateLists.office_currency[$('office').value];
+  $('chargeable').append(...chargeable.map((value) => new Option(value)));
+  $('clientList').append(...served.clients.map((name) => new Option(name)));
+  $('projectList').append(...served.projects.map((name) => new Option(name)));
+  if (!$('validated_by').value) $('validated_by').value = served.validated_by;
+  document.body.dataset.lists = 'ready';
+}
+
+const listsReady = loadLists();
+listsReady.catch(() => {
+  document.body.dataset.lists = 'failed';
+  setStatus(LISTS_ERROR, { error: true });
+});
+
+async function sha256Hex(file) {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function currencyCode(value) {
+  const code = String(value ?? '').trim().toUpperCase();
+  return code === 'RM' ? 'MYR' : code;
+}
+
+function toReceipt(data, file, sha256) {
+  const rendered = data.rendered_from_pdf === true;
+  return {
+    receiptId: data.receipt_id, fileName: file.name, file, sha256,
+    picture: rendered ? data.image_url : URL.createObjectURL(file),
+    isPdf: !rendered && /\.pdf$/i.test(file.name),
+    vendor: data.vendor || null,
+    date: data.date || '',
+    description: data.description || data.vendor || '',
+    country: data.country_of_booking || '',
+    currency: currencyCode(data.currency),
+    amount: parseAmount(data.amount),
+    category: data.category || '',
+    remarks: data.remarks || '',
+    checked: false,
+    touched: false,
+  };
+}
+
+function receiptName(r) {
+  return r.vendor || r.description || r.fileName;
+}
+
+// Builds a receipt's row and detail row once; render() only moves and relabels them.
+function createRow(r) {
+  const photo = el('button', { type: 'button', className: 'photo', title: 'Photo, description and remarks', ariaExpanded: 'false' },
+    r.isPdf ? el('span', { className: 'doc', ariaHidden: 'true', textContent: 'PDF' }) : el('img', { src: r.picture }));
+  const date = el('input', { type: 'date', value: r.date });
+  const country = el('select', {}, new Option('Not set', ''), ...templateLists.countries.map((c) => new Option(c)));
+  const category = el('select', {}, new Option('Pick a category', ''), ...templateLists.categories.map((c) => new Option(c)));
+  const currency = el('input', { maxLength: 3, autocomplete: 'off', spellcheck: false, value: r.currency });
+  const amount = el('input', { inputMode: 'decimal', autocomplete: 'off',
+    value: r.amount > 0 ? formatAmount(r.amount, r.currency) : (r.amount ?? '') });
+  const preview = r.isPdf ? el('object', { type: 'application/pdf', data: r.picture }) : el('img', { src: r.picture });
+  const description = el('input', { autocomplete: 'off', value: r.description });
+  const remarks = el('textarea', { rows: 3, value: r.remarks });
+  const close = el('button', { type: 'button', textContent: 'Close' });
+  const checkbox = el('input', { type: 'checkbox' });
+  const remove = el('button', { type: 'button', title: 'Remove', textContent: '×' });
+  country.value = r.country;
+  category.value = r.category;
+  // A date that is not YYYY-MM-DD, a country or category off the lists: the control shows empty, so the row holds empty.
+  Object.assign(r, { date: date.value, country: country.value, category: category.value, amount: parseAmount(amount.value) });
+  r.controls = { photo, date, country, category, currency, amount, preview, checkbox, remove };
+  r.checkCell = el('td', {}, checkbox, ' ', remove);
+  r.no = el('td', { className: 'no' });
+  r.sgd = el('td', { className: 'num sgd' });
+  r.tr = el('tr', { className: 'receipt' }, r.no, el('td', {}, photo), el('td', {}, date), el('td', {}, country),
+    el('td', {}, category), el('td', {}, currency), el('td', { className: 'num' }, amount), r.sgd, r.checkCell);
+  r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 },
+    preview,
+    el('a', { href: r.picture, target: '_blank', rel: 'noopener', textContent: 'Open full size' }),
+    el('label', { className: 'field' }, 'Claim description', description),
+    el('label', { className: 'field' }, 'Remarks', remarks),
+    el('p', { textContent: 'File: ' + r.fileName }),
+    close));
+
+  const edit = (key, value) => {
+    r[key] = value;
+    r.touched = true;
+    render();
+  };
+  date.addEventListener('input', () => edit('date', date.value));
+  country.addEventListener('input', () => edit('country', country.value));
+  category.addEventListener('input', () => {
+    const defaults = templateLists.descriptions;
+    // A description the user typed stays; an empty or default one follows the category.
+    if (!r.description || r.description === defaults[r.category]) {
+      r.description = defaults[category.value] ?? '';
+      description.value = r.description;
+    }
+    edit('category', category.value);
+  });
+  currency.addEventListener('input', () => {
+    const upper = currency.value.toUpperCase();
+    if (currency.value !== upper) {
+      const at = currency.selectionStart;
+      currency.value = upper;
+      currency.setSelectionRange(at, at);
+    }
+    edit('currency', currencyCode(upper));
+  });
+  currency.addEventListener('blur', () => { currency.value = r.currency; });
+  amount.addEventListener('input', () => edit('amount', parseAmount(amount.value)));
+  amount.addEventListener('blur', () => {
+    if (!(r.amount > 0)) return;
+    amount.value = formatAmount(r.amount, r.currency);
+    r.amount = parseAmount(amount.value);
+    render();
+  });
+  description.addEventListener('input', () => edit('description', description.value));
+  remarks.addEventListener('input', () => edit('remarks', remarks.value));
+  checkbox.addEventListener('change', () => edit('checked', checkbox.checked));
+  remove.addEventListener('click', () => removeReceipt(r));
+  photo.addEventListener('click', () => {
+    r.detail.hidden = !r.detail.hidden;
+    photo.ariaExpanded = String(!r.detail.hidden);
+  });
+  close.addEventListener('click', () => {
+    r.detail.hidden = true;
+    photo.ariaExpanded = 'false';
+    photo.focus();
+  });
+}
+
+const COLUMN_LABELS = [['date', 'Date'], ['country', 'Country of booking'], ['category', 'Category'],
+  ['currency', 'Currency'], ['amount', 'Amount']];
+
+function labelRow(r, n) {
+  const name = receiptName(r);
+  r.no.textContent = String(n).padStart(2, '0');
+  r.controls.photo.ariaLabel = `Photo and remarks, No. ${n}, ${name}`;
+  for (const img of [...r.tr.querySelectorAll('img'), ...r.detail.querySelectorAll('img')]) img.alt = `Receipt photo: ${name}`;
+  if (r.isPdf) r.controls.preview.ariaLabel = `Receipt ${name}`;
+  for (const [key, column] of COLUMN_LABELS) r.controls[key].ariaLabel = `${column}, No. ${n}`;
+  r.controls.checkbox.ariaLabel = `Checked, No. ${n}, ${name}`;
+  r.controls.remove.ariaLabel = `Remove No. ${n}, ${name}`;
+}
+
+// Moves only the nodes out of order: moving a node takes focus from the control inside it.
+function place(parent, nodes) {
+  const wanted = new Set(nodes);
+  for (const child of [...parent.children]) if (!wanted.has(child)) child.remove();
+  let at = parent.firstElementChild;
+  for (const node of nodes) {
+    if (node === at) at = at.nextElementSibling;
+    else parent.insertBefore(node, at);
+  }
+}
+
+// Each currency and month is requested once; IDR is 1 and SGD rows need no rate.
+function rateEntry(code, month) {
+  const key = code + ':' + month;
+  if (!rates.has(key)) {
+    const entry = { state: 'pending', rate: null };
+    rates.set(key, entry);
+    const [year, mon] = month.split('-').map(Number);
+    getJson(`/api/rates?currency=${code}&year=${year}&month=${mon}`)
+      .then((data) => Object.assign(entry, { state: 'ok', rate: data.sell_rate_idr }), () => { entry.state = 'error'; })
+      .then(render);
+  }
+  return rates.get(key);
+}
+
+function sgdState(r, month = claimMonth(receipts.map((x) => x.date))) {
+  if (!month || !/^[A-Z]{3}$/.test(r.currency) || r.amount == null) return { state: 'incomplete', value: null };
+  if (r.currency === 'SGD') return { state: 'ok', value: r.amount };
+  const source = r.currency === 'IDR' ? { state: 'ok', rate: 1 } : rateEntry(r.currency, month);
+  const sgd = rateEntry('SGD', month);
+  for (const state of ['pending', 'error']) if (source.state === state || sgd.state === state) return { state, value: null };
+  return { state: 'ok', value: (r.amount * source.rate) / sgd.rate };
+}
+
+// RCP-4 part A puts the flag rules here; a test may replace window.rowFlags.
+function rowFlags(receipt) {
+  return [];
+}
+
+function isDone(r) {
+  return r.checked && sgdState(r).state === 'ok' && rowFlags(r).length === 0;
+}
+
+function acceptable() {
+  return receipts.filter((r) => !r.checked && rowFlags(r).length === 0 && sgdState(r).state === 'ok');
+}
+
+function downloadState() {
+  const n = receipts.length;
+  if (!n && !queue.length) return { disabled: true, label: 'Download claim' };
+  if (queue.some((entry) => entry.state !== 'failed')) return { disabled: true, label: 'Reading receipts…' };
+  if (queue.length) return { disabled: true, label: `${queue.length} unread: retry or remove` };
+  const open = receipts.filter((r) => !isDone(r)).length;
+  if (open) return { disabled: true, label: `${open} to check` };
+  return { disabled: false, label: `Download · ${n} receipt${n === 1 ? '' : 's'}` };
+}
+
+function groupRow() {
+  return el('tr', { className: 'group' },
+    el('th', { colSpan: 9 }, el('span', { className: 'title' }), ' ', el('span', { className: 'hint' })));
+}
+const needsGroup = groupRow();
+const okGroup = groupRow();
+
+function setGroup(row, title, hint) {
+  row.querySelector('.title').textContent = title;
+  row.querySelector('.hint').textContent = hint;
+}
+
+// Rewritten while it shows, so it follows rates that arrive after the last receipt joined.
+function showSummary(count) {
+  const text = readSummaryText(count, receipts.filter((r) => rowFlags(r).length).length, acceptable().length);
+  if ($('status').textContent !== text) setStatus(text);
+  summaryCount = count;
+}
+
+function sheetMetaText(month) {
+  const n = receipts.length;
+  const months = receipts.map((r) => r.date.slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m));
+  return `${n} receipt${n === 1 ? '' : 's'}` + (months.length ? ` dated ${monthSpan(months)}` : '') + '.'
+    + (month ? ` Claim month ${monthLabel(month)}, from most of the receipts: the form's Month and the Bank Indonesia rates for every amount.` : '');
+}
+
+function render() {
+  const month = claimMonth(receipts.map((r) => r.date));
+  receipts.forEach((r, i) => labelRow(r, i + 1));
+  const flagged = receipts.filter((r) => rowFlags(r).length);
+  const unflagged = receipts.filter((r) => !flagged.includes(r));
+  for (const r of receipts) {
+    const { state, value } = sgdState(r, month);
+    r.sgd.dataset.state = state;
+    r.sgd.textContent = state === 'ok' ? formatSgd(value) : SGD_TEXT[state];
+    const { checkbox } = r.controls;
+    checkbox.checked = r.checked;
+    checkbox.disabled = state !== 'ok';
+    // A flagged row gets its own Accept in RCP-4 part A; until then it has no checkbox.
+    if (flagged.includes(r)) checkbox.remove();
+    else if (checkbox.parentNode !== r.checkCell) r.checkCell.prepend(checkbox);
+  }
+  $('sheetMeta').textContent = sheetMetaText(month);
+  const nodes = [];
+  if (flagged.length) {
+    setGroup(needsGroup, `Needs a look · ${flagged.length}`, 'Fix what is red, compare possible duplicates, then accept.');
+    nodes.push(needsGroup, ...flagged.flatMap((r) => [r.tr, r.detail]));
+    if (unflagged.length) {
+      setGroup(okGroup, `No issues found · ${unflagged.length}`,
+        `${unflagged.filter((r) => r.checked).length} of ${unflagged.length} checked`);
+      nodes.push(okGroup);
+    }
+  }
+  nodes.push(...unflagged.flatMap((r) => [r.tr, r.detail]));
+  place($('rows'), nodes);
+  const ready = acceptable().length;
+  $('acceptAllBtn').hidden = !ready;
+  $('acceptAllBtn').textContent = `Accept ${ready} unflagged`;
+  const download = downloadState();
+  $('downloadBtn').disabled = download.disabled;
+  $('downloadLabel').textContent = download.label;
+  $('empty').hidden = receipts.length > 0;
+  $('sheet').hidden = receipts.length === 0;
+  for (const entry of queue) {
+    const failed = entry.state === 'failed';
+    entry.li.dataset.state = entry.state;
+    entry.li.querySelector('.state').textContent = QUEUE_LABEL[entry.state];
+    if (failed) entry.li.title = entry.detail;
+    else entry.li.removeAttribute('title');
+    for (const button of entry.buttons) button.hidden = !failed;
+  }
+  place($('queue'), queue.map((entry) => entry.li));
+  $('queue').hidden = queue.length === 0;
+  if (summaryCount !== null) showSummary(summaryCount);
+}
+
+// The queue's events are the only writers of the reading and summary status.
+function queueStatus() {
+  const failed = queue.filter((entry) => entry.state === 'failed');
+  if (queue.length > failed.length) setStatus(readingText(queue.length - failed.length), { progress: true });
+  else if (failed.length) setStatus(failedText(failed.length, failed[0].detail), { error: true });
+  else {
+    showSummary(joined);
+    joined = 0;
+  }
+}
+
+function pump() {
+  while (queue.filter((entry) => entry.state === 'reading').length < READERS) {
+    const next = queue.find((entry) => entry.state === 'waiting');
+    if (!next) break;
+    next.state = 'reading';
+    read(next);
+  }
+  render();
+  queueStatus();
+}
+
+function fail(entry, detail) {
+  Object.assign(entry, { state: 'failed', detail });
+  pump();
+}
+
+async function read(entry) {
   const body = new FormData();
-  body.append('file', file);
+  body.append('file', entry.file);
+  let response, sha256;
   try {
-    const response = await fetch('/api/extract', { method: 'POST', body });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) return { name: file.name, error: data.detail || ('Error ' + response.status) };
-    return data;
-  } catch (err) {
-    return { name: file.name, error: 'The app did not answer.' };
+    [response, sha256] = await Promise.all([fetch('/api/extract', { method: 'POST', body }), sha256Hex(entry.file)]);
+  } catch {
+    return fail(entry, 'The app did not answer.');
   }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    return fail(entry, typeof data.detail === 'string' && data.detail ? data.detail : 'The server could not read this receipt.');
+  }
+  entry.state = 'read';
+  pump();
+  try {
+    await listsReady;
+  } catch {
+    return fail(entry, LISTS_ERROR);   // joining with empty selects would drop its country and category
+  }
+  queue.splice(queue.indexOf(entry), 1);
+  const receipt = toReceipt(data, entry.file, sha256);
+  createRow(receipt);
+  receipts.push(receipt);
+  joined += 1;
+  pump();
 }
 
-async function readAll(fileList) {
-  const files = Array.from(fileList);
-  for (let i = 0; i < files.length; i += 1) {
-    statusLine.textContent = 'Reading ' + (i + 1) + ' of ' + files.length + ': ' + files[i].name;
-    addRow(await readOne(files[i]));
-  }
-  statusLine.textContent = files.length ? 'Read ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '.' : '';
-  picker.value = '';
+function queueEntry(file) {
+  const entry = { file, state: 'waiting', detail: '' };
+  const retry = el('button', { type: 'button', textContent: 'Retry', ariaLabel: `Retry ${file.name}` });
+  const remove = el('button', { type: 'button', textContent: 'Remove', ariaLabel: `Remove ${file.name}` });
+  retry.addEventListener('click', () => {
+    entry.state = 'waiting';
+    pump();
+  });
+  remove.addEventListener('click', () => {
+    queue.splice(queue.indexOf(entry), 1);
+    pump();
+  });
+  entry.buttons = [retry, remove];
+  entry.li = el('li', {}, el('span', { className: 'name', textContent: file.name }), ' ',
+    el('span', { className: 'state' }), ' ', retry, ' ', remove);
+  return entry;
 }
 
-picker.addEventListener('change', () => readAll(picker.files));
+function removeReceipt(r) {
+  const index = receipts.indexOf(r);
+  receipts.splice(index, 1);
+  lastRemoval = { receipt: r, index };
+  render();
+  const movedUp = index < receipts.length ? ' Later receipts moved up.' : '';
+  setStatus(`Removed No. ${index + 1}, ${receiptName(r)}.${movedUp}`, { undo: true });
+  const next = receipts[index] || receipts[index - 1];
+  (next ? next.controls.remove : $('fileInput')).focus();
+}
+
+// Puts the same row elements back, so an open detail row comes back open.
+function undoRemove() {
+  const { receipt, index } = lastRemoval;
+  lastRemoval = null;
+  receipts.splice(index, 0, receipt);
+  render();
+  setStatus(`Restored No. ${index + 1}, ${receiptName(receipt)}.`);
+  receipt.controls.remove.focus();
+}
+
+// Receipts in the table plus files in the queue never exceed MAX_ROWS.
+function addFiles(files) {
+  const room = Math.max(0, MAX_ROWS - receipts.length - queue.length);
+  queue.push(...files.slice(0, room).map(queueEntry));
+  pump();
+  if (files.length > room) setStatus(capacityText(files.length - room), { error: true });
+}
+
+const fileInput = $('fileInput');
+const drop = $('drop');
+fileInput.addEventListener('change', () => {
+  addFiles([...fileInput.files]);
+  fileInput.value = '';
+});
 ['dragenter', 'dragover'].forEach((name) => drop.addEventListener(name, (event) => {
   event.preventDefault();
   drop.classList.add('over');
@@ -125,7 +649,16 @@ picker.addEventListener('change', () => readAll(picker.files));
   event.preventDefault();
   drop.classList.remove('over');
 }));
-drop.addEventListener('drop', (event) => readAll(event.dataTransfer.files));
+drop.addEventListener('drop', (event) => addFiles([...event.dataTransfer.files]));
+
+$('acceptAllBtn').addEventListener('click', () => {
+  const accepted = acceptable();
+  for (const r of accepted) r.checked = true;
+  render();
+  const stillUnchecked = receipts.filter((r) => !r.checked).length;
+  setStatus(acceptedText(accepted.length, stillUnchecked));
+  (stillUnchecked ? $('sheetTitle') : $('downloadBtn')).focus();
+});
 
 fetch('/api/health').then((r) => r.json()).then((h) => {
   const pill = document.getElementById('health');
