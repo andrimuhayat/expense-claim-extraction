@@ -2,7 +2,21 @@
 from __future__ import annotations
 
 import calendar
+import json
+import os
+import threading
 from datetime import date, datetime
+from pathlib import Path
+
+CACHE_PATH = Path(__file__).parent / ".bi_daily_cache.json"   # closed months only
+_memory_cache: dict[str, dict[date, float]] = {}
+_cache_lock = threading.Lock()
+
+RATE_RULE = "max"
+RATE_RULE_TEXT = {
+    "max": "Bank Indonesia Kurs Transaksi, Sell, highest daily rate in the claim month",
+    "avg": "Bank Indonesia Kurs Transaksi, Sell, average of the claim month's daily rates",
+}
 
 BI_PAGE_URL = "https://www.bi.go.id/en/statistik/informasi-kurs/transaksi-bi/Default.aspx"
 CURRENCY_SELECT = "#ctl00_ctl51_g_77b72e89_2f08_4fc3_9f8f_abc02ffe7737_ctl00_ddlmatauang1"
@@ -81,3 +95,60 @@ def fetch_daily_sell_rates(currency: str, year: int, month: int, headless: bool 
         raise RuntimeError(f"Bank Indonesia's page returned no chart for {code} {year:04d}-{month:02d}; "
                            "its page structure may have changed since this module was written.")
     return parse_chart_data(data, code)
+
+
+def today() -> date:
+    return date.today()
+
+
+def daily_sell_rates(currency: str, year: int, month: int, headless: bool = False) -> dict[date, float]:
+    """Every published day of the month, oldest first: memory, then disk (closed months), then the page."""
+    code = normalize_currency(currency)
+    month_key = f"{code}:{year:04d}-{month:02d}"
+    now = today()
+    closed = (year, month) < (now.year, now.month)
+    # The running month gains a rate every working day, so it is read again on each new day.
+    memory_key = f"daily:{month_key}" if closed else f"daily:{month_key}@{now.isoformat()}"
+    if memory_key in _memory_cache:
+        return _memory_cache[memory_key]
+    on_disk = _read_disk().get(month_key) if closed else None
+    if on_disk:
+        rates = {date.fromisoformat(day): float(rate) for day, rate in on_disk.items()}
+    else:
+        rates = fetch_daily_sell_rates(code, year, month, headless=headless)
+        if not rates:
+            raise RuntimeError(f"Bank Indonesia published no {code} rate for {year:04d}-{month:02d}.")
+        if closed:
+            _write_disk(month_key, rates)
+    rates = dict(sorted(rates.items()))
+    _memory_cache[memory_key] = rates
+    return rates
+
+
+def _read_disk() -> dict:
+    try:
+        return json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_disk(month_key: str, rates: dict[date, float]) -> None:
+    with _cache_lock:
+        cache = _read_disk()
+        cache[month_key] = {day.isoformat(): rate for day, rate in rates.items()}
+        tmp = CACHE_PATH.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
+            os.replace(tmp, CACHE_PATH)
+        except OSError:  # a failed write is ignored: the rates still serve from memory
+            tmp.unlink(missing_ok=True)
+
+
+def apply_rule(rates: dict[date, float]) -> float:
+    values = list(rates.values())
+    return max(values) if RATE_RULE == "max" else sum(values) / len(values)
+
+
+def monthly_sell_rate(currency: str, year: int, month: int) -> float:
+    """IDR per 1 unit of the currency for the claim month, under RATE_RULE."""
+    return apply_rule(daily_sell_rates(currency, year, month))

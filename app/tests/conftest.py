@@ -30,3 +30,4 @@ def _no_bank_indonesia(monkeypatch):
         pytest.fail("a test tried to reach Bank Indonesia's page")
 
     monkeypatch.setattr(bi_rates, "fetch_daily_sell_rates", no_page)
+    monkeypatch.setattr(bi_rates, "_memory_cache", {})

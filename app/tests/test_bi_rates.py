@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 import types
@@ -85,3 +86,79 @@ def test_importing_bi_rates_does_not_load_playwright():
     out = subprocess.run([sys.executable, "-c", "import sys, bi_rates; print('playwright' in sys.modules)"],
                          cwd=Path(bi_rates.__file__).parent, capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
+
+
+@pytest.fixture
+def fake_fetch(monkeypatch, tmp_path):
+    calls = []
+
+    def fetch(code, year, month, headless=False):
+        calls.append((code, year, month))
+        return {date(year, month, 1): 14100.0}
+
+    monkeypatch.setattr(bi_rates, "CACHE_PATH", tmp_path / "cache.json")
+    monkeypatch.setattr(bi_rates, "today", lambda: date(2026, 12, 13))
+    monkeypatch.setattr(bi_rates, "fetch_daily_sell_rates", fetch)
+    return calls
+
+
+def test_a_closed_month_is_fetched_once_and_written_to_disk(fake_fetch, tmp_path, monkeypatch):
+    for currency in ("SGD", "sgd", "SGD"):
+        assert bi_rates.daily_sell_rates(currency, 2026, 9) == {date(2026, 9, 1): 14100.0}
+    assert json.loads((tmp_path / "cache.json").read_text()) == {"SGD:2026-09": {"2026-09-01": 14100.0}}
+    assert (tmp_path / "cache.json").read_text() == '{\n  "SGD:2026-09": {\n    "2026-09-01": 14100.0\n  }\n}'
+    assert [p.name for p in tmp_path.iterdir()] == ["cache.json"]  # no temp file left behind
+    monkeypatch.setattr(bi_rates, "_memory_cache", {})
+    bi_rates.daily_sell_rates("SGD", 2026, 9)
+    assert fake_fetch == [("SGD", 2026, 9)]
+
+
+def test_the_running_month_is_fetched_once_per_day_and_never_written(fake_fetch, tmp_path, monkeypatch):
+    bi_rates.daily_sell_rates("SGD", 2026, 12)
+    bi_rates.daily_sell_rates("SGD", 2026, 12)
+    assert len(fake_fetch) == 1
+    monkeypatch.setattr(bi_rates, "today", lambda: date(2026, 12, 14))
+    bi_rates.daily_sell_rates("SGD", 2026, 12)
+    assert len(fake_fetch) == 2 and not (tmp_path / "cache.json").exists()
+
+
+def test_a_month_after_the_running_month_is_never_written(fake_fetch, tmp_path):
+    bi_rates.daily_sell_rates("SGD", 2027, 1)
+    assert not (tmp_path / "cache.json").exists()
+
+
+def test_a_write_keeps_the_months_already_on_disk(fake_fetch, tmp_path):
+    (tmp_path / "cache.json").write_text(json.dumps({"MYR:2026-09": {"2026-09-01": 4434.29}}))
+    bi_rates.daily_sell_rates("SGD", 2026, 9)
+    assert set(json.loads((tmp_path / "cache.json").read_text())) == {"MYR:2026-09", "SGD:2026-09"}
+
+
+def test_an_unreadable_cache_counts_as_empty_and_a_failed_write_is_ignored(fake_fetch, tmp_path, monkeypatch):
+    (tmp_path / "cache.json").write_text("not json")
+    assert bi_rates.daily_sell_rates("SGD", 2026, 9) == {date(2026, 9, 1): 14100.0}
+    monkeypatch.setattr(bi_rates, "_memory_cache", {})
+    monkeypatch.setattr(bi_rates, "CACHE_PATH", tmp_path / "missing" / "cache.json")
+    assert bi_rates.daily_sell_rates("SGD", 2026, 9) == {date(2026, 9, 1): 14100.0}
+
+
+def test_an_empty_fetch_raises_and_caches_nothing(fake_fetch, tmp_path, monkeypatch):
+    monkeypatch.setattr(bi_rates, "fetch_daily_sell_rates", lambda code, year, month, headless=False: {})
+    with pytest.raises(RuntimeError) as exc:
+        bi_rates.daily_sell_rates("sgd", 2026, 9)
+    assert str(exc.value) == "Bank Indonesia published no SGD rate for 2026-09."
+    assert not (tmp_path / "cache.json").exists()
+
+
+def test_apply_rule_takes_the_max_or_the_mean(monkeypatch):
+    rates = {date(2026, 9, 1): 1.0, date(2026, 9, 2): 3.0}
+    assert bi_rates.apply_rule(rates) == 3.0
+    monkeypatch.setattr(bi_rates, "RATE_RULE", "avg")
+    assert bi_rates.apply_rule(rates) == 2.0
+
+
+def test_closed_months_come_from_the_committed_cache():
+    assert bi_rates.monthly_sell_rate("SGD", 2026, 9) == 14143.4
+    assert bi_rates.monthly_sell_rate("RM", 2026, 9) == 4436.59
+    assert bi_rates.monthly_sell_rate("USD", 2026, 10) == 18273.92
+    days = bi_rates.daily_sell_rates("SGD", 2026, 9)
+    assert len(days) == 22 and list(days) == sorted(days)
