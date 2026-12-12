@@ -1,9 +1,11 @@
 """Part A of RCP-3: the claim header form."""
 import re
 
+import pytest
 from playwright.sync_api import expect
 
 CURRENCIES = ["SGD", "IDR", "MYR", "USD", "EUR", "GBP", "AUD", "JPY", "CNY", "HKD", "KRW", "PHP", "THB", "VND", "AED"]
+LISTS_ERROR = "Couldn't load the template lists. Is the app server still running?"
 
 
 def options(page, selector):
@@ -61,3 +63,50 @@ def test_header_values_are_not_kept_after_a_reload(claim_page):
     expect(claim_page.locator("#employee_name")).to_have_value("")
     expect(claim_page.locator("#office")).to_have_value("ID")
     expect(claim_page.locator("#payout_currency")).to_have_value("IDR")
+
+
+def test_chargeable_offers_not_set_then_the_three_served_values(claim_page):
+    assert options(claim_page, "#chargeable") == [["Not set", ""], ["Yes to client", "Yes to client"],
+                                                  ["Yes to other entity", "Yes to other entity"], ["No", "No"]]
+    expect(claim_page.locator("#chargeable")).to_have_value("")
+
+
+def test_which_entity_shows_only_for_the_other_entity_value(claim_page):
+    chargeable, other = claim_page.locator("#chargeable"), claim_page.locator("#otherWrap")
+    expect(other).to_be_hidden()
+    chargeable.select_option(index=2)
+    expect(other).to_be_visible()
+    chargeable.select_option("Yes to client")
+    expect(other).to_be_hidden()
+    chargeable.select_option(index=2)
+    expect(other).to_be_visible()
+    chargeable.select_option("No")
+    expect(other).to_be_hidden()
+
+
+def test_client_and_project_suggest_the_served_names_and_accept_other_names(claim_page):
+    for field, names in (("client", ["Client A", "Client C"]), ("project", ["Project A", "Project C"])):
+        expect(claim_page.locator(f"#{field}")).to_have_attribute("list", f"{field}List")
+        assert claim_page.eval_on_selector_all(f"#{field}List option", "os => os.map(o => o.value)") == names
+    for field, typed in (("client", "Client B"), ("project", "Project B")):
+        claim_page.locator(f"#{field}").fill(typed)
+        expect(claim_page.locator(f"#{field}")).to_have_value(typed)
+        assert claim_page.locator(f"#{field}").evaluate("el => el.checkValidity()") is True
+
+
+def test_claim_fields_carry_their_placeholders_and_no_autocomplete(claim_page):
+    expect(claim_page.locator("fieldset legend")).to_have_text("Same on every receipt")
+    for field, placeholder in (("client", "Client name"), ("project", "Project name"),
+                               ("project_code", "Project code"), ("chargeable_other_entity", "Entity name")):
+        expect(claim_page.locator(f"#{field}")).to_have_attribute("placeholder", placeholder)
+        expect(claim_page.locator(f"#{field}")).to_have_attribute("autocomplete", "off")
+    expect(claim_page.locator("#project_code")).to_have_attribute("spellcheck", "false")
+
+
+@pytest.mark.parametrize("name", ["categories", "chargeable-options", "countries", "lists"])
+def test_a_failed_list_request_shows_the_lists_error(page, name):
+    page.route(re.compile(rf"/api/{name}$"), lambda route: route.fulfill(status=500, body=""))
+    page.goto("/")
+    expect(page.locator("#status .msg")).to_have_text(LISTS_ERROR)
+    expect(page.locator("#status")).to_have_class("error")
+    expect(page.locator("body")).to_have_attribute("data-lists", "failed")

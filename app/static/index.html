@@ -7,9 +7,11 @@
 <style>
   :root { --ink:#111; --muted:#5f6368; --line:#d8d8d8; --fill:#f2f2f2; --bad:#b3261e; --ok:#1e6b3a; }
   * { box-sizing: border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; font:15px/1.45 Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:#fff; }
   header { padding:14px 24px; border-bottom:1px solid var(--line); }
-  .bar { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }
+  .bar, header fieldset { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }
+  header fieldset { margin:12px 0 0; }
   .field { display:flex; flex-direction:column; font-size:13px; }
   h1 { font-size:18px; margin:0; font-weight:600; }
   .pill { font-size:13px; padding:4px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); }
@@ -22,6 +24,7 @@
   .drop strong { display:block; font-size:16px; }
   .drop span { color:var(--muted); font-size:13px; }
   #status { min-height:22px; margin:12px 0; color:var(--muted); }
+  #status.error { color:var(--bad); }
   table { width:100%; border-collapse:collapse; }
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
   th { background:var(--fill); font-size:13px; font-weight:600; }
@@ -49,6 +52,18 @@
     <span class="pill" id="health">Checking Gemini…</span>
     <button type="button" id="downloadBtn" disabled><span id="downloadLabel">Download claim</span></button>
   </div>
+  <fieldset>
+    <legend>Same on every receipt</legend>
+    <label class="field">Client <input id="client" list="clientList" placeholder="Client name" autocomplete="off"></label>
+    <datalist id="clientList"></datalist>
+    <label class="field">Project <input id="project" list="projectList" placeholder="Project name" autocomplete="off"></label>
+    <datalist id="projectList"></datalist>
+    <label class="field">Project code <input id="project_code" placeholder="Project code" autocomplete="off" spellcheck="false"></label>
+    <label class="field">Chargeable? <select id="chargeable"><option value="">Not set</option></select></label>
+    <label class="field" id="otherWrap" hidden>Which entity
+      <input id="chargeable_other_entity" placeholder="Entity name" autocomplete="off">
+    </label>
+  </fieldset>
 </header>
 <main>
   <label class="drop" id="drop">
@@ -69,17 +84,36 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const OFFICE_CURRENCY = { ID: 'IDR', MY: 'MYR', SG: 'SGD' };
+const LISTS_ERROR = "Couldn't load the template lists. Is the app server still running?";
 let templateLists = { office_currency: OFFICE_CURRENCY };
 let headerChanged = false;
 
 // Chrome may restore form values on a reload; nothing in the header is kept between page loads.
-for (const [id, value] of Object.entries({ employee_name: '', office: 'ID', payout_currency: 'IDR' })) $(id).value = value;
+const HEADER_AT_LOAD = {
+  employee_name: '', office: 'ID', payout_currency: 'IDR',
+  client: '', project: '', project_code: '', chargeable: '', chargeable_other_entity: '',
+};
+for (const [id, value] of Object.entries(HEADER_AT_LOAD)) $(id).value = value;
 
 $('office').addEventListener('change', () => {
   headerChanged = true;
   $('payout_currency').value = templateLists.office_currency[$('office').value];
 });
 $('payout_currency').addEventListener('change', () => { headerChanged = true; });
+$('chargeable').addEventListener('change', () => {
+  $('otherWrap').hidden = $('chargeable').value !== templateLists.chargeable[1];
+});
+
+function setStatus(text, opts = {}) {
+  const line = $('status');
+  line.className = opts.error ? 'error' : '';
+  line.replaceChildren();
+  if (!text) return;
+  const msg = document.createElement('span');
+  msg.className = 'msg';
+  msg.textContent = text;
+  line.append(msg);
+}
 
 async function getJson(url) {
   const response = await fetch(url);
@@ -88,13 +122,21 @@ async function getJson(url) {
 }
 
 async function loadLists() {
-  templateLists = await getJson('/api/lists');
+  const [categories, chargeable, countries, served] = await Promise.all(
+    ['/api/categories', '/api/chargeable-options', '/api/countries', '/api/lists'].map(getJson));
+  templateLists = { categories, chargeable, countries, ...served };
   if (!headerChanged) $('payout_currency').value = templateLists.office_currency[$('office').value];
+  $('chargeable').append(...chargeable.map((value) => new Option(value)));
+  $('clientList').append(...served.clients.map((name) => new Option(name)));
+  $('projectList').append(...served.projects.map((name) => new Option(name)));
   document.body.dataset.lists = 'ready';
 }
 
 const listsReady = loadLists();
-listsReady.catch(() => { document.body.dataset.lists = 'failed'; });
+listsReady.catch(() => {
+  document.body.dataset.lists = 'failed';
+  setStatus(LISTS_ERROR, { error: true });
+});
 
 const rows = document.getElementById('rows');
 const statusLine = document.getElementById('status');
