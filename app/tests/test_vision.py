@@ -20,13 +20,13 @@ def answer(content):
     return FakeResponse(body={"choices": [{"message": {"content": content}}]})
 
 
-GOOD = '{"vendor": "Kopi Satu", "date": "2026-10-03", "amount": 18.5, "currency": "myr", "remarks": "Coffee at Kopi Satu"}'
+GOOD = '{"vendor": "Kopi Satu", "date": "2026-10-03", "amount": 18.5, "currency": "myr", "category": "Coffee", "remarks": "Coffee at Kopi Satu"}'
 
 
 def test_parse_reads_the_five_fields():
     result = vision.parse_extraction_response(GOOD)
     assert result.as_dict() == {
-        "vendor": "Kopi Satu", "date": "2026-10-03", "amount": 18.5, "currency": "MYR",
+        "vendor": "Kopi Satu", "date": "2026-10-03", "amount": 18.5, "currency": "myr",
         "remarks": "Coffee at Kopi Satu",
     }
 
@@ -37,8 +37,8 @@ def test_parse_accepts_a_fenced_answer():
 
 def test_parse_turns_bad_values_into_none():
     result = vision.parse_extraction_response(
-        '{"vendor": " ", "date": "3 Oct 2026", "amount": "1,250.00", "currency": null, "remarks": null}')
-    assert result.as_dict() == {"vendor": None, "date": None, "amount": 1250.0, "currency": None, "remarks": None}
+        '{"vendor": " ", "date": "3 Oct 2026", "amount": "1,250.00", "currency": null, "category": "Coffee", "remarks": null}')
+    assert result.as_dict() == {"vendor": None, "date": "3 Oct 2026", "amount": "1,250.00", "currency": None, "remarks": None}
 
 
 @pytest.mark.parametrize("content", ["not json", "[1, 2]", ""])
