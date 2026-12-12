@@ -100,7 +100,10 @@ def extract_receipt_images(images: list[tuple[str, bytes]], timeout: int = 60) -
         raise ExtractionError(MISSING_KEY_MESSAGE)
     if not images:
         raise ExtractionError("No receipt image to read.")
-    content = [{"type": "text", "text": _PROMPT}] + [
+    text = _PROMPT
+    if len(images) > 1:
+        text += f" The {len(images)} images are consecutive pages of this one receipt."
+    content = [{"type": "text", "text": text}] + [
         {"type": "image_url",
          "image_url": {"url": f"data:{media_type};base64,{base64.b64encode(data).decode()}"}}
         for media_type, data in images

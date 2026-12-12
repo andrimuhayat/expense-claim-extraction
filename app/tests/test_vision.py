@@ -243,3 +243,23 @@ def test_other_request_failure_names_only_its_type(monkeypatch):
     with pytest.raises(vision.ExtractionError) as info:
         vision.extract_receipt_images([("image/png", b"x")])
     assert str(info.value) == "Gemini could not read the receipt: ReadTimeout"
+
+
+def test_several_images_are_announced_as_pages_of_one_receipt(monkeypatch):
+    seen = {}
+
+    def fake_post(url, headers, json, timeout):
+        seen.update(parts=json["messages"][0]["content"])
+        return answer(reply(category="Hotel"))
+
+    monkeypatch.setattr(vision.requests, "post", fake_post)
+    vision.extract_receipt_images([("image/png", b"p1"), ("image/png", b"p2")])
+    assert seen["parts"][0]["text"] == vision._PROMPT + " The 2 images are consecutive pages of this one receipt."
+    assert len(seen["parts"]) == 3
+    vision.extract_receipt_images([("image/png", b"p1")])
+    assert seen["parts"][0]["text"] == vision._PROMPT
+
+
+def test_an_empty_image_list_is_refused():
+    with pytest.raises(vision.ExtractionError, match=r"^No receipt image to read\.$"):
+        vision.extract_receipt_images([])
