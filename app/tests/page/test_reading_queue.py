@@ -68,6 +68,7 @@ def test_model_values_as_given_are_mapped_to_the_row(claim_page, model, add_samp
     add_samples(1)
     expect(field(claim_page, "Currency", 2)).to_have_value("MYR")
     expect(field(claim_page, "Amount", 2)).to_have_value("")
+    expect(claim_page.locator("tr.receipt td.sgd").nth(1)).to_have_text("–")
     expect(claim_page.locator("#rows")).not_to_contain_text("NaN")
 
 

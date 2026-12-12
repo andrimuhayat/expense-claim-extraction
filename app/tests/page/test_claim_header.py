@@ -42,6 +42,15 @@ def test_the_built_in_office_map_applies_before_the_lists_arrive(page, hold):
     expect(page.locator("#payout_currency")).to_have_value("MYR")
 
 
+def test_a_payout_chosen_before_the_lists_arrive_is_kept(page, hold):
+    held = hold(re.compile(r"/api/lists$"))
+    page.goto("/")
+    page.locator("#payout_currency").select_option("USD")
+    held.release()
+    expect(page.locator("body")).to_have_attribute("data-lists", "ready")
+    expect(page.locator("#payout_currency")).to_have_value("USD")
+
+
 def test_header_first_row_carries_the_ticket_attributes(claim_page):
     expect(claim_page.locator("h1")).to_have_text("Expense Claim")
     employee = claim_page.locator("#employee_name")
