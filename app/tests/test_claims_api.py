@@ -300,3 +300,27 @@ def test_text_over_1000_characters_is_422(outputs, tmp_path, field):
 def test_single_claim_text_over_1000_characters_is_422(outputs, tmp_path):
     payload = {**item(stored(tmp_path, "rid-1"), remarks="x" * 1001), "employee_name": "Alex Tan", "office": "SG"}
     assert client.post("/api/claim", json=payload).status_code == 422
+
+
+def test_bank_indonesia_rate_failure_text_reaches_the_detail(outputs, tmp_path, monkeypatch):
+    import convert
+
+    def no_rate(currency, target, year, month):
+        raise RuntimeError("Bank Indonesia published no THB rate for 2026-09.")
+
+    monkeypatch.setattr(convert, "rate_per_target", no_rate)
+    r = client.post("/api/claims", json=body([item(stored(tmp_path, "rid-1"), currency="THB")]))
+    assert r.status_code == 500
+    assert r.json()["detail"] == "Could not build the claim file: Bank Indonesia published no THB rate for 2026-09."
+    assert list(outputs.iterdir()) == []
+
+
+def test_writer_error_without_text_gives_its_type(outputs, tmp_path, monkeypatch):
+    import convert
+
+    def no_rate(currency, target, year, month):
+        raise KeyError()
+
+    monkeypatch.setattr(convert, "rate_per_target", no_rate)
+    r = client.post("/api/claims", json=body([item(stored(tmp_path, "rid-1"), currency="THB")]))
+    assert (r.status_code, r.json()["detail"]) == (500, "Could not build the claim file: KeyError")

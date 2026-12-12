@@ -260,9 +260,9 @@ def _build_claim_file(name: str, items, header: xlsx_writer.ClaimHeader | None) 
     except Exception as exc:
         partial.unlink(missing_ok=True)
         log.exception("claim file build failed")
-        # The writer's own ValueError texts name the cause; other errors (an image or file error) may hold
-        # server paths, so only their type goes back.
-        reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        # Capacity and Bank Indonesia rate errors say what to fix, so their text goes back. A file or image
+        # error (OSError, which includes Pillow's UnidentifiedImageError) can hold a server path: type only.
+        reason = type(exc).__name__ if isinstance(exc, OSError) else str(exc) or type(exc).__name__
         raise HTTPException(status_code=500, detail=f"Could not build the claim file: {reason}") from exc
     return FileResponse(path, media_type=XLSX_MEDIA_TYPE, filename=name)
 
