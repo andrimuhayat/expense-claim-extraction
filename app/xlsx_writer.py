@@ -152,8 +152,8 @@ def write_claims(template_path, output_path, items: list[tuple[Claim, Path]],
     if len(currencies) > RATE_ROWS:
         raise ValueError(f"{len(currencies)} currencies need rates, but the template's rate table (H2:I9) holds 8.")
     output_path = Path(output_path)
-    shutil.copyfile(template_path, output_path)
     try:
+        shutil.copyfile(template_path, output_path)
         _fill(output_path, header, items, currencies)
     except Exception:
         output_path.unlink(missing_ok=True)  # a half-filled copy of the template is no claim file

@@ -1,6 +1,7 @@
 """The claim writer: types, the Expenses and Expenses_for_Glints sheets and the rate table."""
 import hashlib
 from datetime import date
+from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
@@ -196,3 +197,17 @@ def test_user_text_starting_with_equals_is_saved_as_text(committed_cache, tmp_pa
 def test_header_currency_that_is_not_a_3_letter_code_is_refused(field):
     with pytest.raises(ValueError, match="is not a 3-letter currency code"):
         ClaimHeader("Alex Tan", "ID", 2026, 9, **{field: 'X")'})
+
+
+def test_failed_template_copy_leaves_no_file(tmp_path, monkeypatch):
+    import xlsx_writer
+
+    def disk_full(src, dst):
+        Path(dst).write_bytes(b"half a template")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(xlsx_writer.shutil, "copyfile", disk_full)
+    out = tmp_path / "c.xlsx"
+    with pytest.raises(OSError):
+        write_claims(lists.TEMPLATE_PATH, out, [(claim(), png(tmp_path, "r1"))])
+    assert not out.exists()
