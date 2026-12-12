@@ -14,12 +14,13 @@ import uuid
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, Strict
 
 import bi_rates
@@ -259,7 +260,7 @@ def _claim_file_name(employee_name: str, tail: str) -> str:
     return f"{safe}-{tail}.xlsx"
 
 
-def _build_claim_file(name: str, items, header: xlsx_writer.ClaimHeader | None) -> FileResponse:
+def _build_claim_file(name: str, items, header: xlsx_writer.ClaimHeader | None) -> Response:
     path = OUTPUTS_DIR / name
     if path.resolve().parent != OUTPUTS_DIR.resolve():
         raise HTTPException(status_code=422, detail="employee_name cannot be used as a file name.")
@@ -268,6 +269,7 @@ def _build_claim_file(name: str, items, header: xlsx_writer.ClaimHeader | None) 
     partial = OUTPUTS_DIR / f".{uuid.uuid4().hex}.xlsx"
     try:
         xlsx_writer.write_claims(lists.TEMPLATE_PATH, partial, items, header)
+        content = partial.read_bytes()  # served from memory: a later build with the same name can replace the file
         os.replace(partial, path)
     except Exception as exc:
         partial.unlink(missing_ok=True)
@@ -276,11 +278,13 @@ def _build_claim_file(name: str, items, header: xlsx_writer.ClaimHeader | None) 
         # error (OSError, which includes Pillow's UnidentifiedImageError) can hold a server path: type only.
         reason = type(exc).__name__ if isinstance(exc, OSError) else str(exc) or type(exc).__name__
         raise HTTPException(status_code=500, detail=f"Could not build the claim file: {reason}") from exc
-    return FileResponse(path, media_type=XLSX_MEDIA_TYPE, filename=name)
+    quoted = quote(name)  # the Content-Disposition FileResponse would send
+    disposition = f'attachment; filename="{name}"' if quoted == name else f"attachment; filename*=utf-8''{quoted}"
+    return Response(content, media_type=XLSX_MEDIA_TYPE, headers={"content-disposition": disposition})
 
 
 @app.post("/api/claims")
-def create_claims(body: ClaimsRequest) -> FileResponse:
+def create_claims(body: ClaimsRequest) -> Response:
     """The whole claim as one Excel file. Sync: a rate cache miss runs Playwright's sync API."""
     if not body.items:
         raise HTTPException(status_code=422, detail="At least one receipt is required.")
@@ -297,7 +301,7 @@ def create_claims(body: ClaimsRequest) -> FileResponse:
 
 
 @app.post("/api/claim")
-def create_claim(body: ClaimRequest) -> FileResponse:
+def create_claim(body: ClaimRequest) -> Response:
     """One receipt as a claim file; month and payout currency come from the receipt and the office."""
     items = _claim_items([body], body.employee_name, body.office, body.target_currency)
     month = items[0][0].receipt_date.strftime("%Y-%m")

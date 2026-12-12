@@ -2,6 +2,7 @@
 import logging
 from datetime import date
 from io import BytesIO
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -340,3 +341,22 @@ def test_largest_valid_claim_body_fits_the_size_limit():
     import json
     size = len(json.dumps({**whole, "items": [one] * main.MAX_ITEMS}, ensure_ascii=False).encode())
     assert size < main.MAX_CLAIM_BODY_BYTES
+
+
+def test_response_carries_its_own_build_when_another_build_replaces_the_file(outputs, tmp_path, monkeypatch):
+    real_replace = main.os.replace
+
+    def replace_then_other_build_lands(src, dst):
+        real_replace(src, dst)
+        Path(dst).write_bytes(b"another request's claim")  # a concurrent build with the same name
+
+    monkeypatch.setattr(main.os, "replace", replace_then_other_build_lands)
+    r = client.post("/api/claims", json=body([item(stored(tmp_path, "rid-1"))]))
+    assert r.status_code == 200 and r.headers["content-type"] == XLSX
+    assert r.headers["content-disposition"] == 'attachment; filename="Alex-Tan-2026-09-1receipts.xlsx"'
+    assert workbook(r)["Expenses"]["D2"].value == "Alex Tan"
+
+
+def test_non_ascii_name_keeps_the_encoded_file_name_header(outputs, tmp_path):
+    r = client.post("/api/claims", json=body([item(stored(tmp_path, "rid-1"))], employee_name="Zoë Tan"))
+    assert r.headers["content-disposition"] == "attachment; filename*=utf-8''Zo%C3%AB-Tan-2026-09-1receipts.xlsx"
