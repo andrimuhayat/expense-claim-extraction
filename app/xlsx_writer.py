@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.drawing.image import Image
 
 import convert
 import lists
@@ -18,6 +19,7 @@ RATE_ROWS = 8           # Expenses!H2:I9
 RATE_FORMAT = "#,##0.0000"
 DEFAULT_COLUMN_WIDTH = 8.43   # Excel's width for a column the template does not set
 MAX_COLUMN_WIDTH = 120
+RECEIPT_FIRST_ROW = 11
 # Not calendar.month_name, which follows the process locale.
 MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
                "October", "November", "December")
@@ -89,6 +91,7 @@ def write_claims(template_path: str | Path, output_path: str | Path, items: list
     header = header or ClaimHeader.from_first_claim(items[0][0])
     claims = [claim for claim, _ in items]
     rates = _rates(header, claims)
+    images = [Image(path) for _, path in items]   # an unreadable image raises here, before any file exists
     shutil.copyfile(template_path, output_path)
     wb = load_workbook(output_path)
     _fill_data_sheet(wb["Expenses"], header, claims, client_sheet=False)
@@ -97,6 +100,7 @@ def write_claims(template_path: str | Path, output_path: str | Path, items: list
     if "Expenses_for_Glints" in wb.sheetnames:
         _fill_data_sheet(wb["Expenses_for_Glints"], header, claims, client_sheet=True)
         _widen_columns(wb["Expenses_for_Glints"], "IJKLNO")
+    _place_images(wb["Receipt"], images)
     wb.save(output_path)
     return Path(output_path)
 
@@ -181,3 +185,22 @@ def _widen_columns(ws, letters: str) -> None:
                    if letter in ws.column_dimensions else DEFAULT_COLUMN_WIDTH)
         if needed > current:
             ws.column_dimensions[letter].width = needed
+
+
+def _place_images(ws, images: list[Image]) -> None:
+    """Receipt No. i + 1 at B(11 + i), fitted to its cell; images already on the sheet are removed."""
+    ws._images.clear()   # openpyxl offers no public way to remove an image
+    for i, img in enumerate(images):
+        row = RECEIPT_FIRST_ROW + i
+        _fit_image_to_cell(img, ws, row, "B")
+        ws.add_image(img, f"B{row}")
+
+
+def _fit_image_to_cell(img, ws, row, column, margin=0.92):
+    row_height_pt   = ws.row_dimensions[row].height or 15.0
+    col_width_units = ws.column_dimensions[column].width or 8.43
+    max_height_px = row_height_pt * (96 / 72) * margin
+    max_width_px  = (col_width_units * 7 + 5) * margin
+    scale = min(max_width_px / img.width, max_height_px / img.height, 1.0)
+    img.width  = int(img.width * scale)
+    img.height = int(img.height * scale)
