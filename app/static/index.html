@@ -8,7 +8,9 @@
   :root { --ink:#111; --muted:#5f6368; --line:#d8d8d8; --fill:#f2f2f2; --bad:#b3261e; --ok:#1e6b3a; }
   * { box-sizing: border-box; }
   body { margin:0; font:15px/1.45 Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:#fff; }
-  header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-bottom:1px solid var(--line); }
+  header { padding:14px 24px; border-bottom:1px solid var(--line); }
+  .bar { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }
+  .field { display:flex; flex-direction:column; font-size:13px; }
   h1 { font-size:18px; margin:0; font-weight:600; }
   .pill { font-size:13px; padding:4px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); }
   .pill.ok { color:var(--ok); border-color:var(--ok); }
@@ -29,10 +31,24 @@
   .empty { color:var(--muted); text-align:center; padding:28px 10px; }
 </style>
 </head>
-<body>
+<body data-lists="loading">
 <header>
-  <h1>Expense Claim</h1>
-  <span class="pill" id="health">Checking Gemini…</span>
+  <div class="bar">
+    <h1>Expense Claim</h1>
+    <label class="field">Employee <input id="employee_name" placeholder="Your full name" autocomplete="name"></label>
+    <label class="field">Office
+      <select id="office"><option>SG</option><option>MY</option><option selected>ID</option></select>
+    </label>
+    <label class="field">Reimburse in
+      <select id="payout_currency">
+        <option>SGD</option><option selected>IDR</option><option>MYR</option><option>USD</option><option>EUR</option>
+        <option>GBP</option><option>AUD</option><option>JPY</option><option>CNY</option><option>HKD</option>
+        <option>KRW</option><option>PHP</option><option>THB</option><option>VND</option><option>AED</option>
+      </select>
+    </label>
+    <span class="pill" id="health">Checking Gemini…</span>
+    <button type="button" id="downloadBtn" disabled><span id="downloadLabel">Download claim</span></button>
+  </div>
 </header>
 <main>
   <label class="drop" id="drop">
@@ -51,6 +67,35 @@
   </table>
 </main>
 <script>
+const $ = (id) => document.getElementById(id);
+const OFFICE_CURRENCY = { ID: 'IDR', MY: 'MYR', SG: 'SGD' };
+let templateLists = { office_currency: OFFICE_CURRENCY };
+let headerChanged = false;
+
+// Chrome may restore form values on a reload; nothing in the header is kept between page loads.
+for (const [id, value] of Object.entries({ employee_name: '', office: 'ID', payout_currency: 'IDR' })) $(id).value = value;
+
+$('office').addEventListener('change', () => {
+  headerChanged = true;
+  $('payout_currency').value = templateLists.office_currency[$('office').value];
+});
+$('payout_currency').addEventListener('change', () => { headerChanged = true; });
+
+async function getJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(url + ' answered ' + response.status);
+  return response.json();
+}
+
+async function loadLists() {
+  templateLists = await getJson('/api/lists');
+  if (!headerChanged) $('payout_currency').value = templateLists.office_currency[$('office').value];
+  document.body.dataset.lists = 'ready';
+}
+
+const listsReady = loadLists();
+listsReady.catch(() => { document.body.dataset.lists = 'failed'; });
+
 const rows = document.getElementById('rows');
 const statusLine = document.getElementById('status');
 const drop = document.getElementById('drop');
