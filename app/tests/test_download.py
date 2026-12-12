@@ -1,0 +1,131 @@
+"""RCP-5 part C: the page's Download sends the whole claim and saves the Excel file."""
+from datetime import date
+
+import pytest
+from openpyxl import load_workbook
+from PIL import Image
+from playwright.sync_api import expect
+
+import bi_rates
+import main
+from page_harness import SHOP, browser, claim_page  # noqa: F401
+
+MYR55 = {**SHOP, "amount": 55, "receipt_id": "rid-1"}
+IDR44K = {**SHOP, "vendor": "Taxi Co", "currency": "IDR", "amount": 44000, "category": "Taxi", "receipt_id": "rid-2"}
+SAVED = "Downloaded Alex-Tan-2026-10-2receipts.xlsx. The claim stays here if you need to change something and download again."
+
+
+@pytest.fixture
+def stored_claim(tmp_path, monkeypatch):
+    """Two stored receipt images, committed October rates and claim files kept in a temporary folder."""
+    monkeypatch.setattr(bi_rates, "today", lambda: date(2026, 12, 11))
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(main, "OUTPUTS_DIR", out)
+    for rid in ("rid-1", "rid-2"):
+        Image.new("RGB", (40, 40), "white").save(tmp_path / f"{rid}.png")
+    return out
+
+
+def two_checked(claim_page, **options):
+    bodies = [MYR55, IDR44K]
+    cp = claim_page(extract=lambda i: (200, bodies[i]), **options)
+    cp.add_receipts(2)
+    cp.page.click("#acceptAllBtn")
+    return cp
+
+
+def test_empty_name_stops_with_message_and_no_request(claim_page, stored_claim):
+    cp = two_checked(claim_page)
+    p = cp.page
+    p.click("#downloadBtn")
+    expect(p.locator("#status")).to_have_text("Add your name in the header before downloading.")
+    expect(p.locator("#status")).to_have_class("error")
+    expect(p.locator("#employee_name")).to_have_attribute("aria-invalid", "true")
+    assert p.evaluate("document.activeElement.id") == "employee_name"
+    assert cp.claims_calls == []
+    p.type("#employee_name", "A")
+    expect(p.locator("#employee_name")).not_to_have_attribute("aria-invalid", "true")
+
+
+def test_download_saves_the_named_file(claim_page, stored_claim):
+    cp = two_checked(claim_page)
+    p = cp.page
+    p.fill("#employee_name", "Alex Tan")
+    with p.expect_download() as d:
+        p.click("#downloadBtn")
+    assert d.value.suggested_filename == "Alex-Tan-2026-10-2receipts.xlsx"
+    expect(p.locator("#status")).to_have_text(SAVED)
+    expect(p.locator("#status")).not_to_have_class("error")
+    expect(p.locator("#sheet tr.receipt")).to_have_count(2)
+    req = cp.claims_calls[0]
+    assert (req["employee_name"], req["office"], req["claim_month"], req["target_currency"],
+            req["payout_currency"]) == ("Alex Tan", "ID", "2026-10", "SGD", "IDR")
+    assert [(i["receipt_id"], i["receipt_date"], i["actual_currency"], i["amount_actual"]) for i in req["items"]] == [
+        ("rid-1", "2026-10-05", "MYR", 55), ("rid-2", "2026-10-05", "IDR", 44000)]
+
+
+def test_request_maps_header_fields(claim_page, stored_claim):
+    cp = two_checked(claim_page, claims=(500, {"detail": "stub"}))
+    p = cp.page
+    p.fill("#employee_name", "  Alex Tan ")
+    p.fill("#client", "  Client A ")
+    p.fill("#project_code", "PRJ-0001")
+    p.click("#claimPanel summary")
+    p.fill("#validated_by", "")
+    p.select_option("#chargeable", "Yes to other entity")
+    p.fill("#chargeable_other_entity", " Acme Sub ")
+    p.evaluate("claim.rows[1].remarks = '   '")
+    p.click("#downloadBtn")
+    expect(p.locator("#status")).to_contain_text("Couldn't build the claim file")
+    req = cp.claims_calls[0]
+    assert req["employee_name"] == "Alex Tan"
+    assert (req["validated_by"], req["business_director"], req["director"]) == ("", None, None)
+    first, second = req["items"]
+    assert (first["client"], first["project"], first["project_code"]) == ("Client A", None, "PRJ-0001")
+    assert all((i["chargeable"], i["chargeable_other_entity"]) == ("Yes to other entity", "Acme Sub")
+               for i in req["items"])
+    assert (first["description"], first["category"], first["remarks"]) == ("Meals", "Meal", "Lunch at Shop")
+    assert (first["country_of_booking"], second["remarks"]) == ("Malaysia", None)
+    p.select_option("#chargeable", "Yes to client")
+    p.click("#downloadBtn")
+    expect(p.locator("#downloadBtn")).to_be_enabled()
+    assert cp.claims_calls[1]["items"][0]["chargeable_other_entity"] is None
+
+
+def test_rm_is_sent_as_myr(claim_page, stored_claim):
+    cp = claim_page(extract=lambda i: (200, {**MYR55, "currency": "RM"}), claims=(500, {"detail": "stub"}))
+    cp.add_receipts(1)
+    p = cp.page
+    p.click("#acceptAllBtn")
+    p.fill("#employee_name", "Alex Tan")
+    p.click("#downloadBtn")
+    expect(p.locator("#status")).to_contain_text("Couldn't build the claim file")
+    assert cp.claims_calls[0]["items"][0]["actual_currency"] == "MYR"
+
+
+def test_no_claim_month_stops(claim_page, stored_claim):
+    cp = two_checked(claim_page)
+    p = cp.page
+    p.fill("#employee_name", "Alex Tan")
+    p.evaluate("async () => { claim.rows.forEach((r) => { r.date = ''; }); await downloadClaim(); }")
+    expect(p.locator("#status")).to_have_text("Add the receipt dates first: the claim month comes from them.")
+    expect(p.locator("#status")).to_have_class("error")
+    assert cp.claims_calls == []
+
+
+def test_file_name_from_header(claim_page):
+    p = claim_page().page
+    assert p.evaluate("fileNameFrom(\"attachment; filename*=utf-8''Zo%C3%AB-Lim-2026-10-1receipts.xlsx\")") == \
+        "Zoë-Lim-2026-10-1receipts.xlsx"
+    assert p.evaluate("fileNameFrom('attachment; filename=\"a.xlsx\"')") == "a.xlsx"
+    assert p.evaluate("fileNameFrom(null)") == "claim.xlsx"
+
+
+def test_non_ascii_name_saves_under_the_decoded_name(claim_page, stored_claim):
+    cp = two_checked(claim_page)
+    p = cp.page
+    p.fill("#employee_name", "Zoë Lim")
+    with p.expect_download() as d:
+        p.click("#downloadBtn")
+    assert d.value.suggested_filename == "Zoë-Lim-2026-10-2receipts.xlsx"
