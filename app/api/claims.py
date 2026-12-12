@@ -51,6 +51,12 @@ class ClaimsBody(BaseModel):
     items: list[ClaimItemBody]
 
 
+class SingleClaimBody(ClaimItemBody):
+    employee_name: str
+    office: str
+    target_currency: str = "SGD"
+
+
 def claim_file_name(employee_name: str, year_month: str, tail: str) -> str:
     """Spaces and path separators become hyphens, so the file always lands in OUTPUTS_DIR."""
     return f"{employee_name.translate(_TO_HYPHEN)}-{year_month}-{tail}.xlsx"
@@ -71,6 +77,14 @@ def build_claims(body: ClaimsBody) -> FileResponse:
     items = [_checked_item(item, body.employee_name, body.office, body.target_currency) for item in body.items]
     name = claim_file_name(body.employee_name, body.claim_month, f"{len(items)}receipts")
     return _file_response(name, lambda path: xlsx_writer.write_claims(lists.TEMPLATE_PATH, path, items, header))
+
+
+@router.post("/api/claim")
+def build_claim(body: SingleClaimBody) -> FileResponse:
+    """One receipt; the header comes from the claim, so the month is the receipt's and the payout the office's."""
+    claim, image = _checked_item(body, body.employee_name, body.office, body.target_currency)
+    name = claim_file_name(body.employee_name, claim.receipt_date.strftime("%Y-%m"), body.receipt_id[:8])
+    return _file_response(name, lambda path: xlsx_writer.write_claim(lists.TEMPLATE_PATH, path, claim, image))
 
 
 def _checked_item(item: ClaimItemBody, employee_name: str, office: str,

@@ -236,3 +236,68 @@ def test_employee_name_with_a_path_separator_stays_in_outputs(tmp_path, outputs)
     response = post_claims(employee_name="a/../../x", items=[item(stored_image(tmp_path, "r-1"))])
     assert response.status_code == 200
     assert [p.name for p in outputs.iterdir()] == ["a-..-..-x-2026-09-1receipts.xlsx"]
+
+
+def single_body(receipt_id, **over):
+    return {**item(receipt_id), "employee_name": "Alex Tan", "office": "ID", **over}
+
+
+def post_claim(receipt_id, **over):
+    return client.post("/api/claim", json=single_body(receipt_id, **over))
+
+
+def test_single_claim_route_builds_a_one_receipt_file(tmp_path, outputs):
+    rid = stored_image(tmp_path, "r-000001-abc")
+    response = post_claim(rid)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == claims.XLSX_MEDIA_TYPE
+    assert 'filename="Alex-Tan-2026-09-r-000001.xlsx"' in response.headers["content-disposition"]
+    wb = workbook(response)
+    assert (wb["Expenses"]["D4"].value, wb["Expenses"]["D3"].value) == ("September", "IDR")
+    assert len(wb["Receipt"]._images) == 1
+    assert (outputs / "Alex-Tan-2026-09-r-000001.xlsx").exists()
+
+
+def test_single_claim_missing_field_gives_the_framework_422(tmp_path):
+    body = single_body(stored_image(tmp_path, "r-1"))
+    del body["office"]
+    assert client.post("/api/claim", json=body).status_code == 422
+
+
+def test_single_claim_unknown_receipt_gives_404():
+    response = post_claim("not-uploaded-1")
+    assert (response.status_code, response.json()["detail"]) == (
+        404, "Receipt image not found for not-uploaded-1; upload it again.")
+
+
+def test_single_claim_wildcard_id_gives_404_while_files_are_stored(tmp_path):
+    stored_image(tmp_path, "r-0")
+    response = post_claim("*")
+    assert (response.status_code, response.json()["detail"]) == (404, "Receipt image not found for *; upload it again.")
+
+
+def test_single_claim_bad_date_gives_422(tmp_path):
+    response = post_claim(stored_image(tmp_path, "r-1"), receipt_date="not-a-date")
+    assert (response.status_code, response.json()["detail"]) == (422, "date must be YYYY-MM-DD")
+
+
+@pytest.mark.parametrize("field, value, text", [("category", "Not A Real Category", CATEGORY_TEXT),
+                                                ("chargeable", "Maybe", CHARGEABLE_TEXT)])
+def test_single_claim_category_or_chargeable_outside_the_lists_gives_422(tmp_path, field, value, text):
+    response = post_claim(stored_image(tmp_path, "r-1"), **{field: value})
+    assert (response.status_code, response.json()["detail"]) == (422, text)
+
+
+def test_single_claim_checks_the_image_before_date_and_category():
+    response = post_claim("not-uploaded-1", receipt_date="not-a-date", category="Not A Real Category")
+    assert (response.status_code, response.json()["detail"]) == (
+        404, "Receipt image not found for not-uploaded-1; upload it again.")
+
+
+def test_single_claim_writer_failure_gives_500(tmp_path):
+    response = post_claim(stored_image(tmp_path, "r-1"), actual_currency="INR")
+    assert (response.status_code, response.json()["detail"]) == (500, INR_TEXT)
+    (tmp_path / "r-2.png").write_bytes(b"not an image")
+    response = post_claim("r-2")
+    assert response.status_code == 500
+    assert response.json()["detail"].startswith("Could not build the claim file: ")
