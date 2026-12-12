@@ -16,6 +16,8 @@ LAST_ROW = 65
 MAX_ITEMS = 54
 RATE_ROWS = 8           # Expenses!H2:I9
 RATE_FORMAT = "#,##0.0000"
+DEFAULT_COLUMN_WIDTH = 8.43   # Excel's width for a column the template does not set
+MAX_COLUMN_WIDTH = 120
 # Not calendar.month_name, which follows the process locale.
 MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
                "October", "November", "December")
@@ -91,8 +93,10 @@ def write_claims(template_path: str | Path, output_path: str | Path, items: list
     wb = load_workbook(output_path)
     _fill_data_sheet(wb["Expenses"], header, claims, client_sheet=False)
     _fill_rate_table(wb["Expenses"], rates)
+    _widen_columns(wb["Expenses"], "IJKMN")
     if "Expenses_for_Glints" in wb.sheetnames:
         _fill_data_sheet(wb["Expenses_for_Glints"], header, claims, client_sheet=True)
+        _widen_columns(wb["Expenses_for_Glints"], "IJKLNO")
     wb.save(output_path)
     return Path(output_path)
 
@@ -164,3 +168,16 @@ def _fill_data_sheet(ws, header: ClaimHeader, claims: list[Claim], client_sheet:
                    claim.remarks]
         for column, value in enumerate(values, start=1):
             ws.cell(r, column, value)
+
+
+def _widen_columns(ws, letters: str) -> None:
+    """Widens each free-text column to its longest value in the data rows; never narrows one."""
+    for letter in letters:
+        cells = ws[f"{letter}{FIRST_ROW}:{letter}{LAST_ROW}"]
+        needed = min(max((len(str(c.value)) for (c,) in cells if c.value is not None), default=0) + 2,
+                     MAX_COLUMN_WIDTH)
+        # Indexing a column the template does not set would create and save a width-13 entry.
+        current = (ws.column_dimensions[letter].width or DEFAULT_COLUMN_WIDTH
+                   if letter in ws.column_dimensions else DEFAULT_COLUMN_WIDTH)
+        if needed > current:
+            ws.column_dimensions[letter].width = needed

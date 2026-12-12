@@ -291,3 +291,30 @@ def test_a_reused_rate_table_is_cleared(tmp_path, png):
     ws = write(tmp_path, [(sgd, png)], template=used)["Expenses"]
     assert (ws["H2"].value, ws["I2"].value) == ("SGD", 1)
     assert all(ws[f"{col}{r}"].value is None for col in "HI" for r in range(3, 10))
+
+
+def test_long_remark_widens_its_column_and_short_values_keep_the_template_width(tmp_path, png):
+    item = claim(remarks="R" * 82, project_code="PRJ-0001", client="Client A")
+    wb = write(tmp_path, [(item, png)])
+    assert wb["Expenses"].column_dimensions["N"].width == 84
+    assert wb["Expenses_for_Glints"].column_dimensions["O"].width == 84
+    assert wb["Expenses"].column_dimensions["K"].width == 31.1
+    assert wb["Expenses"].column_dimensions["I"].width == 12.7
+    assert wb["Expenses_for_Glints"].column_dimensions["L"].width == 31.1
+
+
+def test_a_column_the_template_leaves_unset_counts_as_8_43(tmp_path, png):
+    wb = write(tmp_path, ac1_items(png), AC1_HEADER)
+    assert wb["Expenses"].column_dimensions["J"].width == 11
+    assert wb["Expenses_for_Glints"].column_dimensions["J"].width == 10
+    assert wb["Expenses_for_Glints"].column_dimensions["K"].width == 11
+    wb = write(tmp_path, [(claim(project="P1", client=None), png)], name="short.xlsx")
+    assert "J" not in wb["Expenses"].column_dimensions
+    assert "J" not in wb["Expenses_for_Glints"].column_dimensions
+    assert "K" not in wb["Expenses_for_Glints"].column_dimensions
+
+
+def test_width_is_capped_at_120(tmp_path, png):
+    wb = write(tmp_path, [(claim(remarks="R" * 200), png)])
+    assert wb["Expenses"].column_dimensions["N"].width == 120
+    assert wb["Expenses_for_Glints"].column_dimensions["O"].width == 120
