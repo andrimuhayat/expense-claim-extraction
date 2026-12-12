@@ -8,11 +8,15 @@ import pytest
 from openpyxl import load_workbook
 from PIL import Image as PILImage
 
+import bi_rates
+import convert
 import lists
+import xlsx_writer
 from xlsx_writer import Claim, ClaimHeader, InvalidClaim, write_claim, write_claims
 
 AC1_HEADER = ClaimHeader("Alex Tan", "ID", 2026, 9)
 DATA_SHEETS = ("Expenses", "Expenses_for_Glints")
+SEAMS = [(xlsx_writer, "rate_per_target"), (convert, "rate_per_target"), (bi_rates, "monthly_sell_rate")]
 
 
 def claim(**over):
@@ -221,3 +225,69 @@ def test_write_claim_takes_the_header_from_the_claim(tmp_path, png):
     path = write_claim(lists.TEMPLATE_PATH, tmp_path / "one.xlsx", claim(receipt_date=date(2026, 9, 1)), png)
     ws = load_workbook(path)["Expenses"]
     assert (ws["D3"].value, ws["D4"].value, ws["A12"].value) == ("IDR", "September", 1)
+
+
+def test_rate_table_comes_from_the_committed_cache_at_the_header_month(monkeypatch, tmp_path, png):
+    months, real = [], bi_rates.monthly_sell_rate
+
+    def recorder(currency, year, month):
+        months.append((year, month))
+        return real(currency, year, month)
+
+    monkeypatch.setattr(bi_rates, "monthly_sell_rate", recorder)
+    ws = write(tmp_path, ac1_items(png), AC1_HEADER)["Expenses"]
+    # openpyxl saves numbers as "%.16g", so a reloaded rate matches to 16 significant digits.
+    assert [(ws[f"H{r}"].value, ws[f"I{r}"].value) for r in (2, 3, 4)] == [
+        ("SGD", 1), ("IDR", 14143.4), ("MYR", pytest.approx(14143.4 / 4436.59, rel=1e-15))]
+    assert type(ws["I2"].value) is int
+    assert {ws[f"I{r}"].number_format for r in (2, 3, 4)} == {"#,##0.0000"}
+    assert all(ws[c].value is None for c in ["H1"] + [f"{col}{r}" for col in "HI" for r in range(5, 10)])
+    assert months and set(months) == {(2026, 9)}
+
+
+def test_sgd_only_claim_makes_no_rate_lookup(monkeypatch, tmp_path, png):
+    for module, name in SEAMS:
+        monkeypatch.setattr(module, name, lambda *a: pytest.fail("a rate lookup was made"))
+    sgd = claim(office="SG", actual_currency="SGD", amount_actual=12.0, category="Coffee")
+    ws = write(tmp_path, [(sgd, png)])["Expenses"]
+    assert (ws["H2"].value, ws["I2"].value, ws["H3"].value) == ("SGD", 1, None)
+
+
+class LookupReached(Exception):
+    pass
+
+
+@pytest.mark.parametrize("module, name", SEAMS)
+def test_every_rate_seam_is_on_the_lookup_path(monkeypatch, tmp_path, png, module, name):
+    def reached(*args):
+        raise LookupReached
+
+    monkeypatch.setattr(module, name, reached)
+    output = tmp_path / "c.xlsx"
+    with pytest.raises(LookupReached):
+        write_claims(lists.TEMPLATE_PATH, output, [(claim(office="SG"), png)])
+    assert not output.exists()
+
+
+def test_more_than_8_currencies_are_refused_before_any_lookup(tmp_path, png):
+    items = [(claim(actual_currency=c), png) for c in ("AUD", "CAD", "CHF", "EUR", "GBP", "HKD", "JPY")]
+    output = tmp_path / "c.xlsx"
+    with pytest.raises(InvalidClaim) as error:
+        write_claims(lists.TEMPLATE_PATH, output, items)
+    assert str(error.value) == "9 currencies need rates, but the template's rate table (H2:I9) holds 8."
+    assert not output.exists()
+
+
+def test_currency_codes_are_normalized_and_listed_once(tmp_path, png):
+    items = [(claim(actual_currency=c), png) for c in (" rm ", "MYR", "usd")]
+    ws = write(tmp_path, items, AC1_HEADER)["Expenses"]
+    assert [ws[f"E{r}"].value for r in (12, 13, 14)] == ["MYR", "MYR", "USD"]
+    assert [ws[f"H{r}"].value for r in (2, 3, 4, 5, 6)] == ["SGD", "IDR", "MYR", "USD", None]
+
+
+def test_a_reused_rate_table_is_cleared(tmp_path, png):
+    used = write_claims(lists.TEMPLATE_PATH, tmp_path / "used.xlsx", ac1_items(png), AC1_HEADER)
+    sgd = claim(office="SG", actual_currency="SGD", category="Coffee")
+    ws = write(tmp_path, [(sgd, png)], template=used)["Expenses"]
+    assert (ws["H2"].value, ws["I2"].value) == ("SGD", 1)
+    assert all(ws[f"{col}{r}"].value is None for col in "HI" for r in range(3, 10))

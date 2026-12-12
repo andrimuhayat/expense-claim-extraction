@@ -14,6 +14,8 @@ import lists
 FIRST_ROW = 12
 LAST_ROW = 65
 MAX_ITEMS = 54
+RATE_ROWS = 8           # Expenses!H2:I9
+RATE_FORMAT = "#,##0.0000"
 # Not calendar.month_name, which follows the process locale.
 MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
                "October", "November", "December")
@@ -83,10 +85,12 @@ def write_claims(template_path: str | Path, output_path: str | Path, items: list
         raise InvalidClaim(f"{len(items)} claims exceed the template's data range "
                            f"(rows {FIRST_ROW}-{LAST_ROW}, {MAX_ITEMS} max)")
     header = header or ClaimHeader.from_first_claim(items[0][0])
+    claims = [claim for claim, _ in items]
+    rates = _rates(header, claims)
     shutil.copyfile(template_path, output_path)
     wb = load_workbook(output_path)
-    claims = [claim for claim, _ in items]
     _fill_data_sheet(wb["Expenses"], header, claims, client_sheet=False)
+    _fill_rate_table(wb["Expenses"], rates)
     if "Expenses_for_Glints" in wb.sheetnames:
         _fill_data_sheet(wb["Expenses_for_Glints"], header, claims, client_sheet=True)
     wb.save(output_path)
@@ -96,6 +100,33 @@ def write_claims(template_path: str | Path, output_path: str | Path, items: list
 def write_claim(template_path: str | Path, output_path: str | Path, claim: Claim, receipt_image_path: str | Path,
                 header: ClaimHeader | None = None) -> Path:
     return write_claims(template_path, output_path, [(claim, receipt_image_path)], header)
+
+
+def rate_per_target(currency: str, target: str, year: int, month: int) -> float:
+    """Units of currency per 1 target at the claim month's rate; read at call time so tests can replace it."""
+    return convert.rate_per_target(currency, target, year, month)
+
+
+def _rates(header: ClaimHeader, claims: list[Claim]) -> list[tuple[str, float]]:
+    """The rate table rows: target, payout, then the receipts' currencies A to Z, each once."""
+    codes = list(dict.fromkeys([header.target_currency, header.payout_currency,
+                                *sorted({convert.code(claim.actual_currency) for claim in claims})]))
+    if len(codes) > RATE_ROWS:
+        raise InvalidClaim(f"{len(codes)} currencies need rates, but the template's rate table (H2:I9) "
+                           f"holds {RATE_ROWS}.")
+    return [(code, 1 if code == header.target_currency
+             else rate_per_target(code, header.target_currency, header.claim_year, header.claim_month))
+            for code in codes]
+
+
+def _fill_rate_table(ws, rates: list[tuple[str, float]]) -> None:
+    ws["H1"] = None
+    for r in range(2, 2 + RATE_ROWS):
+        ws[f"H{r}"] = ws[f"I{r}"] = None
+    for r, (code, rate) in enumerate(rates, start=2):
+        ws[f"H{r}"] = code
+        ws[f"I{r}"] = rate
+        ws[f"I{r}"].number_format = RATE_FORMAT
 
 
 def _fill_data_sheet(ws, header: ClaimHeader, claims: list[Claim], client_sheet: bool) -> None:
