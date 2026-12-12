@@ -171,3 +171,35 @@ def test_employee_name_cannot_leave_outputs(outputs, tmp_path, name):
     assert len(files) == 1 and files[0].parent == outputs
     assert "/" not in files[0].name and "\\" not in files[0].name
     assert not (tmp_path / "evil-2026-09-1receipts.xlsx").exists()
+
+
+def test_single_claim_unknown_id_is_404(outputs):
+    r = client.post("/api/claim", json={**item("not-uploaded-1"), "employee_name": "Alex Tan", "office": "ID"})
+    assert (r.status_code, r.json()["detail"]) == (404, "Receipt image not found for not-uploaded-1; upload it again.")
+
+
+def test_single_claim_takes_month_and_payout_from_receipt_and_office(outputs, tmp_path):
+    rid = stored(tmp_path, "abcdef12-3456")
+    r = client.post("/api/claim", json={**item(rid, "2026-09-01", "SGD", 1.0, "Coffee"),
+                                        "employee_name": "Alex Tan", "office": "ID"})
+    assert r.status_code == 200 and r.headers["content-type"] == XLSX
+    assert 'filename="Alex-Tan-2026-09-abcdef12.xlsx"' in r.headers["content-disposition"]
+    wb = workbook(r)
+    assert (wb["Expenses"]["D4"].value, wb["Expenses"]["D3"].value) == ("September", "IDR")
+    assert len(wb["Receipt"]._images) == 1
+
+
+@pytest.mark.parametrize("field, value, status, detail", [
+    ("receipt_date", "not-a-date", 422, "date must be YYYY-MM-DD"),
+    ("category", "Not A Real Category", 422, "'Not A Real Category' is not one of the template's fixed categories"),
+])
+def test_single_claim_checks(outputs, tmp_path, field, value, status, detail):
+    r = client.post("/api/claim", json={**item(stored(tmp_path, "rid-1"), **{}), field: value,
+                                        "employee_name": "Alex Tan", "office": "ID"})
+    assert r.status_code == status and r.json()["detail"].startswith(detail)
+
+
+def test_single_claim_writer_failure_is_500(outputs, tmp_path):
+    (tmp_path / "rid-bad.png").write_bytes(b"not an image")
+    r = client.post("/api/claim", json={**item("rid-bad"), "employee_name": "Alex Tan", "office": "ID"})
+    assert r.status_code == 500 and r.json()["detail"].startswith("Could not build the claim file: ")

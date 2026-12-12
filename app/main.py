@@ -208,7 +208,7 @@ def _claim_items(items: list[ClaimItemIn], employee_name: str, office: str,
             receipt_date = datetime.strptime(item.receipt_date, "%Y-%m-%d").date()
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD") from exc
-        fields = item.model_dump(exclude={"receipt_id", "receipt_date"})
+        fields = item.model_dump(include=set(ClaimItemIn.model_fields) - {"receipt_id", "receipt_date"})
         try:
             claim = xlsx_writer.Claim(employee_name=employee_name, office=office, receipt_date=receipt_date,
                                       target_currency=target_currency, **fields)
@@ -250,3 +250,11 @@ def create_claims(body: ClaimsRequest) -> FileResponse:
     items = _claim_items(body.items, body.employee_name, body.office, body.target_currency)
     name = _claim_file_name(body.employee_name, f"{body.claim_month}-{len(items)}receipts")
     return _build_claim_file(name, items, header)
+
+
+@app.post("/api/claim")
+def create_claim(body: ClaimRequest) -> FileResponse:
+    """One receipt as a claim file; month and payout currency come from the receipt and the office."""
+    items = _claim_items([body], body.employee_name, body.office, body.target_currency)
+    name = _claim_file_name(body.employee_name, f"{body.receipt_date[:7]}-{body.receipt_id[:8]}")
+    return _build_claim_file(name, items, None)
