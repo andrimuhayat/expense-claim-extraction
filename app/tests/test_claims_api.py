@@ -239,3 +239,12 @@ def test_single_claim_file_name_month_comes_from_the_parsed_date(outputs, tmp_pa
     r = client.post("/api/claim", json=payload)
     assert r.status_code == 200
     assert 'filename="Alex-Tan-2026-09-rid-1.xlsx"' in r.headers["content-disposition"]
+
+
+@pytest.mark.parametrize("name", ["A" * 300, "\U0001F600" * 300])
+def test_very_long_employee_name_still_gives_a_file(outputs, tmp_path, name):
+    r = client.post("/api/claims", json=body([item(stored(tmp_path, "rid-1"))], employee_name=name))
+    assert r.status_code == 200
+    [saved] = outputs.iterdir()
+    assert len(saved.name.encode()) <= 255 and saved.name.endswith("-2026-09-1receipts.xlsx")
+    assert workbook(r)["Expenses"]["D2"].value == name

@@ -231,6 +231,8 @@ def _claim_items(items: list[ClaimItemIn], employee_name: str, office: str,
 
 def _claim_file_name(employee_name: str, tail: str) -> str:
     safe = re.sub(r"[\s/\\\x00-\x1f\x7f]", "-", employee_name)
+    # At most 80 characters and 160 UTF-8 bytes: file systems refuse names over 255 bytes.
+    safe = safe[:80].encode()[:160].decode(errors="ignore")
     return f"{safe}-{tail}.xlsx"
 
 
