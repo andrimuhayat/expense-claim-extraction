@@ -1,4 +1,5 @@
 """The claim file endpoints and the stored-image lookup they share."""
+import logging
 from datetime import date
 from io import BytesIO
 from urllib.parse import quote
@@ -248,3 +249,30 @@ def test_very_long_employee_name_still_gives_a_file(outputs, tmp_path, name):
     [saved] = outputs.iterdir()
     assert len(saved.name.encode()) <= 255 and saved.name.endswith("-2026-09-1receipts.xlsx")
     assert workbook(r)["Expenses"]["D2"].value == name
+
+
+def test_failed_build_keeps_the_earlier_claim_file(outputs, tmp_path):
+    earlier = outputs / "Alex-Tan-2026-09-1receipts.xlsx"
+    earlier.write_bytes(b"earlier good claim")
+    (tmp_path / "rid-bad.png").write_bytes(b"not an image")
+    r = client.post("/api/claims", json=body([item("rid-bad")]))
+    assert r.status_code == 500
+    assert list(outputs.iterdir()) == [earlier] and earlier.read_bytes() == b"earlier good claim"
+
+
+def test_unreadable_image_detail_is_short_and_the_cause_is_logged(outputs, tmp_path, caplog):
+    (tmp_path / "rid-bad.png").write_bytes(b"not an image")
+    with caplog.at_level(logging.ERROR, logger="main"):
+        r = client.post("/api/claims", json=body([item("rid-bad")]))
+    assert r.json()["detail"] == "Could not build the claim file: UnidentifiedImageError"
+    [record] = [rec for rec in caplog.records if rec.name == "main"]
+    assert record.levelno == logging.ERROR and record.exc_info[0].__name__ == "UnidentifiedImageError"
+    assert str(tmp_path) in record.exc_text
+
+
+def test_writer_value_error_text_is_kept_and_logged(outputs, tmp_path, caplog):
+    rid = stored(tmp_path, "rid-1")
+    with caplog.at_level(logging.ERROR, logger="main"):
+        r = client.post("/api/claims", json=body([item(rid)] * 55))
+    assert r.json()["detail"].endswith("55 claims exceed the template's data range (rows 12-65, 54 max)")
+    assert [rec.exc_info[0] for rec in caplog.records if rec.name == "main"] == [ValueError]

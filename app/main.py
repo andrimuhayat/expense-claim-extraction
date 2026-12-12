@@ -5,6 +5,7 @@ The tickets in docs/tickets/ add the rest of the claim flow.
 """
 from __future__ import annotations
 
+import logging
 import math
 import mimetypes
 import os
@@ -27,6 +28,8 @@ import lists
 import pdf_pages
 import vision
 import xlsx_writer
+
+log = logging.getLogger(__name__)
 
 APP_DIR = Path(__file__).parent
 UPLOADS_DIR = APP_DIR / "uploads"
@@ -240,11 +243,19 @@ def _build_claim_file(name: str, items, header: xlsx_writer.ClaimHeader | None) 
     path = OUTPUTS_DIR / name
     if path.resolve().parent != OUTPUTS_DIR.resolve():
         raise HTTPException(status_code=422, detail="employee_name cannot be used as a file name.")
+    # Built under a temporary name and renamed on success: a failure never touches an earlier claim
+    # file, and a reader never sees a half-filled one.
+    partial = OUTPUTS_DIR / f".{uuid.uuid4().hex}.xlsx"
     try:
-        xlsx_writer.write_claims(lists.TEMPLATE_PATH, path, items, header)
+        xlsx_writer.write_claims(lists.TEMPLATE_PATH, partial, items, header)
+        os.replace(partial, path)
     except Exception as exc:
-        path.unlink(missing_ok=True)  # a half-filled copy of the template is no claim file
-        raise HTTPException(status_code=500, detail=f"Could not build the claim file: {exc}") from exc
+        partial.unlink(missing_ok=True)
+        log.exception("claim file build failed")
+        # The writer's own ValueError texts name the cause; other errors (an image or file error) may hold
+        # server paths, so only their type goes back.
+        reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        raise HTTPException(status_code=500, detail=f"Could not build the claim file: {reason}") from exc
     return FileResponse(path, media_type=XLSX_MEDIA_TYPE, filename=name)
 
 
