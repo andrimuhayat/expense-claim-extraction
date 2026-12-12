@@ -318,3 +318,18 @@ def test_width_is_capped_at_120(tmp_path, png):
     wb = write(tmp_path, [(claim(remarks="R" * 200), png)])
     assert wb["Expenses"].column_dimensions["N"].width == 120
     assert wb["Expenses_for_Glints"].column_dimensions["O"].width == 120
+
+
+def test_text_that_starts_with_an_equals_sign_is_written_as_text_not_as_a_formula(tmp_path, png):
+    item = claim(description="=1+1", country_of_booking="=2+2", client="=HYPERLINK(\"http://x.invalid\")",
+                 project="=A1", project_code="=B1", chargeable_other_entity="=C1", remarks="=D1")
+    header = ClaimHeader("=E1", "=F1", 2026, 9, payout_currency="SGD", validated_by="=G1",
+                         business_director="=H1", director="=I1")
+    wb = write(tmp_path, [(item, png)], header)
+    for name, columns in (("Expenses", "CDIJKMN"), ("Expenses_for_Glints", "CDIJKLNO")):
+        ws = wb[name]
+        cells = [ws[c] for c in ("D2", "D5", "C68", "B75", "D75")] + [ws[f"{c}12"] for c in columns]
+        assert [(c.coordinate, c.data_type) for c in cells] == [(c.coordinate, "s") for c in cells]
+        assert ws["C12"].value == "=1+1"
+    assert wb["Expenses"]["G12"].data_type == "f"
+    assert wb["Expenses_for_Glints"]["H12"].data_type == "f"

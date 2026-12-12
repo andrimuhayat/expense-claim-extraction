@@ -141,17 +141,15 @@ def _fill_data_sheet(ws, header: ClaimHeader, claims: list[Claim], client_sheet:
     for row in ws.iter_rows(min_row=FIRST_ROW, max_row=LAST_ROW, max_col=ws.max_column):
         for cell in row:
             cell.value = None
-    ws["D2"] = header.employee_name
-    ws["D3"] = header.payout_currency
-    ws["D4"] = MONTH_NAMES[header.claim_month - 1]
-    ws["D5"] = header.office
-    ws["D6"] = "In 'Receipt' tab"
+    for ref, value in (("D2", header.employee_name), ("D3", header.payout_currency),
+                       ("D4", MONTH_NAMES[header.claim_month - 1]), ("D5", header.office), ("D6", "In 'Receipt' tab")):
+        _put_text(ws[ref], value)
     if header.validated_by is not None:
-        ws["C68"] = header.validated_by or None
+        _put_text(ws["C68"], header.validated_by or None)
     if header.business_director:
-        ws["B75"] = header.business_director
+        _put_text(ws["B75"], header.business_director)
     if header.director:
-        ws["D75"] = header.director
+        _put_text(ws["D75"], header.director)
     ws["G11"] = f"Amount in {header.target_currency}"
     ws["G67"] = f"Total {header.target_currency}"
     if client_sheet:
@@ -161,17 +159,23 @@ def _fill_data_sheet(ws, header: ClaimHeader, claims: list[Claim], client_sheet:
     for i, claim in enumerate(claims):
         r = FIRST_ROW + i
         values = [i + 1, claim.receipt_date, claim.description, claim.country_of_booking,
-                  convert.code(claim.actual_currency), claim.amount_actual,
-                  f'=IF(E{r}="","",F{r}/INDEX({rates}$I$2:$I$9,MATCH(E{r},{rates}$H$2:$H$9,0)))']
-        if client_sheet:
-            values += [f'=IF(G{r}="","",G{r}*INDEX(Expenses!$I$2:$I$9,'
-                       f'MATCH("{header.payout_currency}",Expenses!$H$2:$H$9,0)))', claim.client]
-        else:
-            values.append(claim.category)
+                  convert.code(claim.actual_currency), claim.amount_actual, None]
+        values += [None, claim.client] if client_sheet else [claim.category]
         values += [claim.client, claim.project, claim.project_code, claim.chargeable, claim.chargeable_other_entity,
                    claim.remarks]
         for column, value in enumerate(values, start=1):
-            ws.cell(r, column, value)
+            _put_text(ws.cell(r, column), value)
+        ws[f"G{r}"] = f'=IF(E{r}="","",F{r}/INDEX({rates}$I$2:$I$9,MATCH(E{r},{rates}$H$2:$H$9,0)))'
+        if client_sheet:
+            ws[f"H{r}"] = (f'=IF(G{r}="","",G{r}*INDEX(Expenses!$I$2:$I$9,'
+                           f'MATCH("{header.payout_currency}",Expenses!$H$2:$H$9,0)))')
+
+
+def _put_text(cell, value) -> None:
+    """openpyxl would store text that starts with "=" as a formula; text from a claim stays text."""
+    cell.value = value
+    if isinstance(value, str):
+        cell.data_type = "s"
 
 
 def _widen_columns(ws, letters: str) -> None:
