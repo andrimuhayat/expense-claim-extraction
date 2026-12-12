@@ -46,3 +46,11 @@ def test_month_span_names_each_month_once(page):
     page.goto("/")
     assert page.evaluate("cs => cs.map(ms => monthSpan(ms))", [c for c, _ in cases]) == [e for _, e in cases]
     assert page.evaluate("monthLabel('2026-10')") == "Oct 2026"
+
+
+def test_reading_text_counts_receipts(page):
+    page.goto("/")
+    assert page.evaluate("[readingText(1), readingText(3)]") == [
+        "Reading 1 receipt… about 8 seconds each, 2 at a time. Each one joins the table once read.",
+        "Reading 3 receipts… about 8 seconds each, 2 at a time. Each one joins the table once read.",
+    ]

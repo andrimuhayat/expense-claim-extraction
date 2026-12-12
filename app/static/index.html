@@ -23,7 +23,10 @@
   .drop.over, .drop:focus-within { border-color:var(--ink); }
   .drop input { position:absolute; opacity:0; width:1px; height:1px; }
   .drop strong { display:block; font-size:16px; }
-  .drop span { color:var(--muted); font-size:13px; }
+  .drop span { display:block; color:var(--muted); font-size:13px; }
+  .drop .choose { color:var(--ink); text-decoration:underline; }
+  #queue .state { color:var(--muted); }
+  h2 { font-size:16px; margin:0; }
   #status { min-height:22px; margin:12px 0; color:var(--muted); }
   #status.error { color:var(--bad); }
   table { width:100%; border-collapse:collapse; }
@@ -31,7 +34,6 @@
   th { background:var(--fill); font-size:13px; font-weight:600; }
   td.num { text-align:right; font-variant-numeric:tabular-nums; }
   td img { width:48px; height:48px; object-fit:cover; border:1px solid var(--line); border-radius:4px; display:block; }
-  tr.failed td { color:var(--bad); }
   .empty { color:var(--muted); text-align:center; padding:28px 10px; }
 </style>
 </head>
@@ -73,29 +75,41 @@
     <label class="field">Business Director or Leader <input id="business_director"></label>
     <label class="field">Director <input id="director"></label>
   </details>
-  <label class="drop" id="drop">
-    <input type="file" id="files" accept="image/*" multiple>
-    <strong>Drop receipt photos here, or choose files</strong>
-    <span>One photo per receipt</span>
-  </label>
+  <section id="files">
+    <label class="drop" id="drop">
+      <input type="file" id="fileInput" accept="image/*,.pdf" multiple>
+      <strong>Add receipts</strong>
+      <span>Drop the month's photos or PDFs here, or choose them all at once. Each one is read in about 8 seconds and joins the table below.</span>
+      <span class="choose">Choose files</span>
+    </label>
+    <ol id="queue" hidden></ol>
+  </section>
   <p id="status" role="status" aria-live="polite"></p>
-  <table aria-label="Receipts">
-    <thead>
-      <tr><th>No.</th><th>Receipt</th><th>Vendor</th><th>Date</th><th>Currency</th><th>Amount</th><th>Remarks</th></tr>
-    </thead>
-    <tbody id="rows">
-      <tr id="emptyRow"><td class="empty" colspan="7">Nothing on the claim yet.</td></tr>
-    </tbody>
-  </table>
+  <div id="empty" class="empty">
+    <h2>Nothing on the claim yet</h2>
+    <p>Add every receipt for the claim at once. Each one lands in a table with its date, country, category and amount. Rows that need you sit at the top; the rest take one click to accept.</p>
+  </div>
+  <section id="sheet" hidden>
+    <h2 id="sheetTitle" tabindex="-1">Receipts</h2>
+    <table aria-labelledby="sheetTitle">
+      <thead>
+        <tr><th>No.</th><th>Photo</th><th>Date</th><th>Country</th><th>Category</th><th>Currency</th><th>Amount</th><th>In SGD</th><th>Checked</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+const READERS = 2;
 const OFFICE_CURRENCY = { ID: 'IDR', MY: 'MYR', SG: 'SGD' };
 const LISTS_ERROR = "Couldn't load the template lists. Is the app server still running?";
 const WHOLE_CURRENCIES = ['IDR', 'JPY', 'KRW', 'VND'];
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 let templateLists = { office_currency: OFFICE_CURRENCY };
 let headerChanged = false;
+const receipts = [];   // in claim order
+const queue = [];      // files waiting, reading, read and waiting for the lists
 
 // Chrome may restore form values on a reload; nothing in the header is kept between page loads.
 const HEADER_AT_LOAD = {
@@ -135,6 +149,17 @@ function setStatus(text, opts = {}) {
   msg.className = 'msg';
   msg.textContent = text;
   line.append(msg);
+  if (opts.progress) line.append(' ', document.createElement('progress'));
+}
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function readingText(n) {
+  return `Reading ${n} receipt${n === 1 ? '' : 's'}… about 8 seconds each, 2 at a time. Each one joins the table once read.`;
 }
 
 // "1.234,56" and "1,234.56": the later separator is the decimal mark. "12,5": a comma with 1 or 2 digits after it.
@@ -202,72 +227,141 @@ listsReady.catch(() => {
   setStatus(LISTS_ERROR, { error: true });
 });
 
-const rows = document.getElementById('rows');
-const statusLine = document.getElementById('status');
-const drop = document.getElementById('drop');
-const picker = document.getElementById('files');
-let count = 0;
-
-function cell(text, className) {
-  const td = document.createElement('td');
-  td.textContent = text == null || text === '' ? '—' : String(text);
-  if (className) td.className = className;
-  return td;
+async function sha256Hex(file) {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function addRow(receipt) {
-  const empty = document.getElementById('emptyRow');
-  if (empty) empty.remove();
-  count += 1;
-  const tr = document.createElement('tr');
-  tr.append(cell(count));
-  const pic = document.createElement('td');
-  if (receipt.image_url) {
-    const img = document.createElement('img');
-    img.src = receipt.image_url;
-    img.alt = 'Receipt ' + count;
-    pic.append(img);
-  } else {
-    pic.textContent = '—';
-  }
-  tr.append(pic);
-  if (receipt.error) {
-    tr.className = 'failed';
-    const td = cell(receipt.name + ': ' + receipt.error);
-    td.colSpan = 5;
-    tr.append(td);
-  } else {
-    const amount = receipt.amount == null ? null
-      : Number(receipt.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    tr.append(cell(receipt.vendor), cell(receipt.date), cell(receipt.currency), cell(amount, 'num'), cell(receipt.remarks));
-  }
-  rows.append(tr);
+function currencyCode(value) {
+  const code = String(value ?? '').trim().toUpperCase();
+  return code === 'RM' ? 'MYR' : code;
 }
 
-async function readOne(file) {
+function toReceipt(data, file, sha256) {
+  const rendered = data.rendered_from_pdf === true;
+  return {
+    receiptId: data.receipt_id, fileName: file.name, file, sha256,
+    picture: rendered ? data.image_url : URL.createObjectURL(file),
+    isPdf: !rendered && /\.pdf$/i.test(file.name),
+    vendor: data.vendor || null,
+    date: data.date || '',
+    description: data.description || data.vendor || '',
+    country: data.country_of_booking || '',
+    currency: currencyCode(data.currency),
+    amount: parseAmount(data.amount),
+    category: data.category || '',
+    remarks: data.remarks || '',
+    checked: false,
+    touched: false,
+  };
+}
+
+function receiptName(r) {
+  return r.vendor || r.description || r.fileName;
+}
+
+// Builds a receipt's row and detail row once; render() only moves and relabels them.
+function createRow(r) {
+  const photo = el('button', { type: 'button', className: 'photo', title: 'Photo, description and remarks', ariaExpanded: 'false' },
+    r.isPdf ? el('span', { className: 'doc', ariaHidden: 'true', textContent: 'PDF' }) : el('img', { src: r.picture }));
+  const date = el('input', { type: 'date', value: r.date });
+  const country = el('select', {}, new Option('Not set', ''), ...templateLists.countries.map((c) => new Option(c)));
+  const category = el('select', {}, new Option('Pick a category', ''), ...templateLists.categories.map((c) => new Option(c)));
+  const currency = el('input', { maxLength: 3, autocomplete: 'off', spellcheck: false, value: r.currency });
+  const amount = el('input', { inputMode: 'decimal', autocomplete: 'off',
+    value: r.amount > 0 ? formatAmount(r.amount, r.currency) : (r.amount ?? '') });
+  country.value = r.country;
+  category.value = r.category;
+  // A date that is not YYYY-MM-DD, a country or category off the lists: the control shows empty, so the row holds empty.
+  Object.assign(r, { date: date.value, country: country.value, category: category.value, amount: parseAmount(amount.value) });
+  r.controls = { photo, date, country, category, currency, amount };
+  r.no = el('td', { className: 'no' });
+  r.sgd = el('td', { className: 'num sgd' });
+  r.tr = el('tr', { className: 'receipt' }, r.no, el('td', {}, photo), el('td', {}, date), el('td', {}, country),
+    el('td', {}, category), el('td', {}, currency), el('td', { className: 'num' }, amount), r.sgd, el('td'));
+  r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 }));
+}
+
+const COLUMN_LABELS = [['date', 'Date'], ['country', 'Country of booking'], ['category', 'Category'],
+  ['currency', 'Currency'], ['amount', 'Amount']];
+
+function labelRow(r, n) {
+  const name = receiptName(r);
+  r.no.textContent = String(n).padStart(2, '0');
+  r.controls.photo.ariaLabel = `Photo and remarks, No. ${n}, ${name}`;
+  for (const img of r.controls.photo.querySelectorAll('img')) img.alt = `Receipt photo: ${name}`;
+  for (const [key, column] of COLUMN_LABELS) r.controls[key].ariaLabel = `${column}, No. ${n}`;
+}
+
+// Moves only the nodes out of order: moving a node takes focus from the control inside it.
+function place(parent, nodes) {
+  const wanted = new Set(nodes);
+  for (const child of [...parent.children]) if (!wanted.has(child)) child.remove();
+  let at = parent.firstElementChild;
+  for (const node of nodes) {
+    if (node === at) at = at.nextElementSibling;
+    else parent.insertBefore(node, at);
+  }
+}
+
+function render() {
+  receipts.forEach((r, i) => labelRow(r, i + 1));
+  place($('rows'), receipts.flatMap((r) => [r.tr, r.detail]));
+  $('empty').hidden = receipts.length > 0;
+  $('sheet').hidden = receipts.length === 0;
+  for (const entry of queue) {
+    entry.li.dataset.state = entry.state;
+    entry.li.querySelector('.state').textContent = entry.state === 'waiting' ? 'waiting' : 'reading…';
+  }
+  place($('queue'), queue.map((entry) => entry.li));
+  $('queue').hidden = queue.length === 0;
+}
+
+// The queue's events are the only writers of the reading status.
+function queueStatus() {
+  setStatus(queue.length ? readingText(queue.length) : '', { progress: true });
+}
+
+function pump() {
+  while (queue.filter((entry) => entry.state === 'reading').length < READERS) {
+    const next = queue.find((entry) => entry.state === 'waiting');
+    if (!next) break;
+    next.state = 'reading';
+    read(next);
+  }
+  render();
+  queueStatus();
+}
+
+async function read(entry) {
   const body = new FormData();
-  body.append('file', file);
-  try {
-    const response = await fetch('/api/extract', { method: 'POST', body });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) return { name: file.name, error: data.detail || ('Error ' + response.status) };
-    return data;
-  } catch (err) {
-    return { name: file.name, error: 'The app did not answer.' };
-  }
+  body.append('file', entry.file);
+  const [response, sha256] = await Promise.all([fetch('/api/extract', { method: 'POST', body }), sha256Hex(entry.file)]);
+  const data = await response.json();
+  entry.state = 'read';
+  pump();
+  await listsReady;
+  queue.splice(queue.indexOf(entry), 1);
+  const receipt = toReceipt(data, entry.file, sha256);
+  createRow(receipt);
+  receipts.push(receipt);
+  pump();
 }
 
-async function readAll(fileList) {
-  const files = Array.from(fileList);
-  for (let i = 0; i < files.length; i += 1) {
-    statusLine.textContent = 'Reading ' + (i + 1) + ' of ' + files.length + ': ' + files[i].name;
-    addRow(await readOne(files[i]));
+function addFiles(files) {
+  for (const file of files) {
+    queue.push({ file, state: 'waiting', detail: '',
+      li: el('li', {}, el('span', { className: 'name', textContent: file.name }), ' ', el('span', { className: 'state' })) });
   }
-  statusLine.textContent = files.length ? 'Read ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '.' : '';
-  picker.value = '';
+  pump();
 }
 
-picker.addEventListener('change', () => readAll(picker.files));
+const fileInput = $('fileInput');
+const drop = $('drop');
+fileInput.addEventListener('change', () => {
+  addFiles([...fileInput.files]);
+  fileInput.value = '';
+});
 ['dragenter', 'dragover'].forEach((name) => drop.addEventListener(name, (event) => {
   event.preventDefault();
   drop.classList.add('over');
@@ -276,7 +370,7 @@ picker.addEventListener('change', () => readAll(picker.files));
   event.preventDefault();
   drop.classList.remove('over');
 }));
-drop.addEventListener('drop', (event) => readAll(event.dataTransfer.files));
+drop.addEventListener('drop', (event) => addFiles([...event.dataTransfer.files]));
 
 fetch('/api/health').then((r) => r.json()).then((h) => {
   const pill = document.getElementById('health');

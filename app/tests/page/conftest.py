@@ -1,7 +1,10 @@
 """Page tests: the real app on 127.0.0.1 in this process, driven in the installed Google Chrome (ADR 0004)."""
+import json
 import socket
 import threading
 from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import uvicorn
@@ -12,6 +15,10 @@ import lists
 import main
 import vision
 from api import receipts
+
+MODEL_REPLY = {"vendor": "Shop", "date": "2026-10-05", "amount": 12.5, "currency": "MYR", "category": "Meal",
+               "description": "Meals", "country_of_booking": "Malaysia", "remarks": "Lunch at Shop"}
+SAMPLE_FILES = sorted((Path(__file__).resolve().parents[3] / "samples").glob("receipt-0*"))
 
 
 def _no_network(*args, **kwargs):
@@ -99,3 +106,31 @@ class Hold:
 @pytest.fixture
 def hold(page):
     return lambda pattern: Hold(page, pattern)
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """The model's reply to every receipt, or the error it raises when error is set."""
+    stub = SimpleNamespace(reply=dict(MODEL_REPLY), error=None)
+
+    def read(images, timeout=60):
+        if stub.error:
+            raise vision.ExtractionError(stub.error)
+        return vision.parse_extraction_response(json.dumps(stub.reply))
+
+    monkeypatch.setattr(vision, "extract_receipt_images", read)
+    return stub
+
+
+@pytest.fixture
+def add_samples(claim_page, model):
+    """Adds sample receipts one at a time, so row No. N is always sample N."""
+    rows = claim_page.locator("tr.receipt")
+
+    def add(n):
+        for _ in range(n):
+            count = rows.count()
+            claim_page.set_input_files("#fileInput", SAMPLE_FILES[count % len(SAMPLE_FILES)])
+            expect(rows).to_have_count(count + 1)
+
+    return add
