@@ -324,3 +324,19 @@ def test_writer_error_without_text_gives_its_type(outputs, tmp_path, monkeypatch
     monkeypatch.setattr(convert, "rate_per_target", no_rate)
     r = client.post("/api/claims", json=body([item(stored(tmp_path, "rid-1"), currency="THB")]))
     assert (r.status_code, r.json()["detail"]) == (500, "Could not build the claim file: KeyError")
+
+
+@pytest.mark.parametrize("path", ["/api/claims", "/api/claim"])
+def test_claim_body_over_the_size_limit_is_413_before_parsing(outputs, path):
+    big = b'{"x": "' + b"a" * (main.MAX_CLAIM_BODY_BYTES + 1) + b'"}'
+    r = client.post(path, content=big, headers={"content-type": "application/json"})
+    assert (r.status_code, r.json()["detail"]) == (413, "The claim request is too large.")
+    assert list(outputs.iterdir()) == []
+
+
+def test_largest_valid_claim_body_fits_the_size_limit():
+    one = {f: "\U0001F600" * main.MAX_TEXT_LENGTH for f in main.ClaimItemIn.model_fields}
+    whole = {f: "\U0001F600" * main.MAX_TEXT_LENGTH for f in main.ClaimsRequest.model_fields if f != "items"}
+    import json
+    size = len(json.dumps({**whole, "items": [one] * main.MAX_ITEMS}, ensure_ascii=False).encode())
+    assert size < main.MAX_CLAIM_BODY_BYTES

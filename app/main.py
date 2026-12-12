@@ -55,6 +55,16 @@ ALLOWED_HOSTS = [h.strip() for h in os.environ.get("RECEIPT_ALLOWED_HOSTS", "loc
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
 
+@app.middleware("http")
+async def limit_claim_body(request: Request, call_next):
+    """A claim body over the limit is refused by its Content-Length, before it is read and parsed."""
+    if request.url.path in ("/api/claims", "/api/claim"):
+        length = request.headers.get("content-length", "0")
+        if not length.isdigit() or int(length) > MAX_CLAIM_BODY_BYTES:
+            return JSONResponse(status_code=413, content={"detail": "The claim request is too large."})
+    return await call_next(request)
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     """The framework's 422. A NaN or Infinity input is echoed as text, because JSON has no such number."""
@@ -178,6 +188,8 @@ CurrencyCode = Annotated[str, AfterValidator(_currency_code)]
 # whose capacity error is check 7's 500.
 MAX_TEXT_LENGTH = 1000
 MAX_ITEMS = 100
+# The largest valid body (100 items, every text field 1000 four-byte characters) is about 6 MB.
+MAX_CLAIM_BODY_BYTES = 8 * 1024 * 1024
 
 
 class ClaimItemIn(BaseModel):
