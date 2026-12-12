@@ -129,3 +129,89 @@ def test_non_ascii_name_saves_under_the_decoded_name(claim_page, stored_claim):
     with p.expect_download() as d:
         p.click("#downloadBtn")
     assert d.value.suggested_filename == "Zoë-Lim-2026-10-2receipts.xlsx"
+
+
+def test_busy_survives_renders_and_blocks_a_second_click(claim_page, stored_claim):
+    cp = two_checked(claim_page, hold_claims=True)
+    p = cp.page
+    p.fill("#employee_name", "Alex Tan")
+    p.click("#downloadBtn")
+    expect(p.locator("#downloadBtn")).to_have_attribute("aria-busy", "true")
+    expect(p.locator("#downloadLabel")).to_have_text("Building claim…")
+    expect(p.locator("#downloadBtn")).to_be_disabled()
+    expect(p.locator("#status")).to_contain_text("Building the claim file for 2 receipt(s)…")
+    expect(p.locator("#status progress")).to_have_count(1)
+    p.type("#employee_name", "x")
+    expect(p.locator("#downloadLabel")).to_have_text("Building claim…")
+    expect(p.locator("#downloadBtn")).to_be_disabled()
+    p.evaluate("document.getElementById('downloadBtn').click()")
+    p.evaluate("0")
+    assert len(cp.claims_calls) == 1
+    with p.expect_download():
+        cp.release_claims()
+    expect(p.locator("#downloadBtn")).not_to_have_attribute("aria-busy", "true")
+    expect(p.locator("#downloadLabel")).to_have_text("Download · 2 receipts")
+    expect(p.locator("#downloadBtn")).to_be_enabled()
+
+
+def test_server_error_shows_detail_and_clears_busy(claim_page, stored_claim):
+    cp = two_checked(claim_page, claims=(500, {"detail": "Could not build the claim file: boom"}))
+    p = cp.page
+    p.fill("#employee_name", "Alex Tan")
+    p.click("#downloadBtn")
+    expect(p.locator("#status")).to_have_text("Couldn't build the claim file: Could not build the claim file: boom")
+    expect(p.locator("#status")).to_have_class("error")
+    expect(p.locator("#downloadBtn")).not_to_have_attribute("aria-busy", "true")
+    expect(p.locator("#downloadLabel")).to_have_text("Download · 2 receipts")
+
+
+def test_non_string_detail_shows_status_text(claim_page, stored_claim):
+    cp = two_checked(claim_page, claims=(422, {"detail": [{"msg": "x"}]}))
+    p = cp.page
+    p.fill("#employee_name", "Alex Tan")
+    p.click("#downloadBtn")
+    expect(p.locator("#status")).to_have_class("error")
+    text = p.locator("#status").inner_text()
+    assert text.startswith("Couldn't build the claim file: ") and "[object" not in text
+    assert text != "Couldn't build the claim file: "
+
+
+def test_network_failure_shows_error_and_clears_busy(claim_page, stored_claim):
+    cp = two_checked(claim_page, claims="abort")
+    p = cp.page
+    p.fill("#employee_name", "Alex Tan")
+    p.click("#downloadBtn")
+    expect(p.locator("#status")).to_have_text("Couldn't build the claim file: the app server did not answer.")
+    expect(p.locator("#status")).to_have_class("error")
+    expect(p.locator("#downloadLabel")).to_have_text("Download · 2 receipts")
+    expect(p.locator("#downloadBtn")).not_to_have_attribute("aria-busy", "true")
+
+
+def wait_held(cp, n):
+    for _ in range(1000):
+        if len(cp.held_extracts) >= n:
+            return
+        cp.page.evaluate("0")
+    raise AssertionError(f"expected {n} held reads, got {len(cp.held_extracts)}")
+
+
+def test_read_settling_after_download_shows_reading_status(claim_page, stored_claim):
+    cp = claim_page(hold_extract=True, hold_claims=True)
+    p = cp.page
+    cp.choose(*[{"name": f"r{i}.png", "mimeType": "image/png", "buffer": f"receipt-{i}".encode()} for i in range(2)])
+    wait_held(cp, 2)
+    cp.release_extract(0, body=MYR55)
+    cp.release_extract(1, body=IDR44K)
+    expect(p.locator("#sheet tr.receipt")).to_have_count(2)
+    p.click("#acceptAllBtn")
+    p.fill("#employee_name", "Alex Tan")
+    p.click("#downloadBtn")
+    expect(p.locator("#downloadLabel")).to_have_text("Building claim…")
+    cp.choose({"name": "r2.png", "mimeType": "image/png", "buffer": b"receipt-2"})
+    wait_held(cp, 3)
+    with p.expect_download():
+        cp.release_claims()
+    expect(p.locator("#status")).to_have_text(SAVED)
+    cp.release_extract(2, body={**SHOP, "receipt_id": "rid-3"})
+    expect(p.locator("#sheet tr.receipt")).to_have_count(3)
+    expect(p.locator("#status")).to_contain_text("All 3 receipts read.")

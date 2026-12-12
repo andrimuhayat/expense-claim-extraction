@@ -615,7 +615,8 @@ function acceptRow(row) {
   else (!$('acceptAllBtn').hidden ? $('acceptAllBtn') : $('sheet').querySelector('h2')).focus();
 }
 
-function downloadState({ rows, active, failed, open }) {
+function downloadState({ rows, active, failed, open, busy }) {
+  if (busy) return { disabled: true, label: 'Building claim…' };
   if (!rows) return { disabled: true, label: 'Download claim' };
   if (active) return { disabled: true, label: 'Reading receipts…' };
   if (failed) return { disabled: true, label: failed + ' unread: retry or remove' };
@@ -917,7 +918,10 @@ function render() {
     active: claim.queue.filter((e) => e.state !== 'failed').length,
     failed: claim.queue.filter((e) => e.state === 'failed').length,
     open: claim.rows.filter((row, i) => !isDone(row, cells[i])).length,
+    busy: claim.building,
   });
+  if (claim.building) $('downloadBtn').setAttribute('aria-busy', 'true');
+  else $('downloadBtn').removeAttribute('aria-busy');
   $('downloadBtn').disabled = download.disabled;
   $('downloadLabel').textContent = download.label;
   $('sheetMeta').textContent = sheetMetaText(claim.rows, month);
