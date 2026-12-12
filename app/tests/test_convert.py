@@ -43,3 +43,24 @@ def test_inr_is_unsupported():
 
 def test_code_strips_upper_cases_and_applies_aliases():
     assert (convert.code(" rm "), convert.code(None)) == ("MYR", "")
+
+
+def test_rate_per_target_from_the_committed_cache():
+    assert convert.rate_per_target("SGD", "SGD", 2026, 9) == 1.0
+    assert convert.rate_per_target("IDR", "SGD", 2026, 9) == 14143.4
+    myr = convert.rate_per_target("MYR", "SGD", 2026, 9)
+    assert math.isclose(myr, 3.187898814, rel_tol=1e-6)
+    assert math.isclose(convert.rate_per_target("USD", "SGD", 2026, 9), 0.7819221483, rel_tol=1e-6)
+    assert convert.rate_per_target("RM", "SGD", 2026, 9) == myr
+
+
+def test_same_currency_makes_no_lookup():
+    assert convert.rate_per_target(" rm ", "MYR", 2026, 11) == 1.0  # November is not cached; the fetch is refused
+
+
+def test_october_reimbursement_in_idr():
+    sgd = convert.convert(55, "MYR", 2026, 10)
+    assert round(sgd, 4) == 17.3147
+    idr = sgd * convert.rate_per_target("IDR", "SGD", 2026, 10)
+    assert idr == pytest.approx(246_865.30)
+    assert convert.convert(55, "MYR", 2026, 10, target_currency="IDR") == pytest.approx(idr)

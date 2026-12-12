@@ -30,3 +30,10 @@ def convert(amount: float, source_currency: str, year: int, month: int,
         return 1.0 if code(currency) == "IDR" else rate_lookup(bi_rates.normalize_currency(currency), year, month)
 
     return amount * idr_per_unit(source_currency) / idr_per_unit(target_currency)
+
+
+def rate_per_target(currency: str, target: str, year: int, month: int) -> float:
+    """Units of `currency` per 1 unit of `target`, the divisor the claim file uses: 1 target converted."""
+    if code(currency) == code(target):
+        return 1.0
+    return convert(1.0, target, year, month, target_currency=currency, rate_lookup=bi_rates.monthly_sell_rate)

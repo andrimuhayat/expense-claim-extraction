@@ -54,6 +54,7 @@ GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 | `app/api/claims.py` | no route yet; RCP-5 adds `POST /api/claims` and `POST /api/claim` |
 | `app/vision.py` | the Gemini call and the parser for its answer |
 | `app/bi_rates.py` | Bank Indonesia Kurs Transaksi Sell rates through Playwright in the installed Google Chrome, closed months cached in `app/.bi_daily_cache.json` |
+| `app/convert.py` | claim month, conversion to SGD through IDR, rate per target |
 | `app/static/index.html` | the page |
 | `app/tests/` | pytest suite; the Gemini call is stubbed and any network call fails the test |
 | `template/expense-claim-template.xlsx` | blank claim form: sheets Expenses, Expenses_for_Glints, Receipt, Lists |
