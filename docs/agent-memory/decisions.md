@@ -2,7 +2,7 @@
 type: memory
 topic: decisions
 updated: 2026-12-12
-sources: [RCPC-2, RCPC-1]
+sources: [RCPC-2, RCPC-1, RCPC-5]
 ---
 # Decisions
 
@@ -12,3 +12,4 @@ sources: [RCPC-2, RCPC-1]
 - Connection error text of `extract_receipt_images` in `app/vision.py`: `Can't reach Gemini at <base_url> (<ExceptionType>). Check the network connection and press Retry.`, with `test_connection_failure_hides_the_key` unchanged, not the ticket's text without the exception type. Decided by a person in RCPC-1.
 - Model reply that is valid JSON but no object (such as `[1, 2]`) in `parse_extraction_response` (`app/vision.py`): the skeleton's `ExtractionError`, so `POST /api/extract` answers 422, not the ticket's 500, and no test changes; shown at the plan gate and not overridden. Unreviewed: follow it, and flag it again. Assumed in RCPC-1.
 - Scope of a user-allowed edit to an existing test's expected values (`test_parse_turns_bad_values_into_none` in `app/tests/test_vision.py`): it also covers the input change that keeps the test green, here `"category": "Coffee"`, and no other line. Unreviewed: follow it, and flag it again. Assumed in RCPC-1.
+- Claim file name from `POST /api/claims` and `POST /api/claim` (`claim_file_name` in `app/api/claims.py`) when `employee_name` holds `/` or `\`: both become `-`, like spaces, so the file stays in `app/outputs/`; not the ticket's spaces-only rule, and no 422. Unreviewed: follow it, and flag it again. Assumed in RCPC-5.
