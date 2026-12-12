@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 from openpyxl import Workbook, load_workbook
 from openpyxl.drawing.image import Image as XlImage
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 import bi_rates
 import lists
@@ -62,5 +62,7 @@ def test_unreadable_image_raises(tmp_path):
     bad = tmp_path / "bad.png"
     bad.write_bytes(b"not an image")
     item = Claim("Alex Tan", "ID", date(2026, 9, 30), "Transport", "MYR", 55.0, "Taxi")
-    with pytest.raises(Exception):
-        write_claims(lists.TEMPLATE_PATH, tmp_path / "c.xlsx", [(item, bad)])
+    out = tmp_path / "c.xlsx"
+    with pytest.raises(UnidentifiedImageError):
+        write_claims(lists.TEMPLATE_PATH, out, [(item, bad)])
+    assert not out.exists()

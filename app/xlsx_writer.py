@@ -153,6 +153,15 @@ def write_claims(template_path, output_path, items: list[tuple[Claim, Path]],
         raise ValueError(f"{len(currencies)} currencies need rates, but the template's rate table (H2:I9) holds 8.")
     output_path = Path(output_path)
     shutil.copyfile(template_path, output_path)
+    try:
+        _fill(output_path, header, items, currencies)
+    except Exception:
+        output_path.unlink(missing_ok=True)  # a half-filled copy of the template is no claim file
+        raise
+    return output_path
+
+
+def _fill(output_path: Path, header: ClaimHeader, items: list[tuple[Claim, Path]], currencies: list[str]) -> None:
     wb = load_workbook(output_path)
     ws = wb["Expenses"]
     _fill_claim_sheet(ws, header, items)
@@ -188,7 +197,6 @@ def write_claims(template_path, output_path, items: list[tuple[Claim, Path]],
         _widen(g, "IJKLNO")
     _add_receipts(wb["Receipt"], items)
     wb.save(output_path)
-    return output_path
 
 
 def write_claim(template_path, output_path, claim: Claim, receipt_image_path: Path,
