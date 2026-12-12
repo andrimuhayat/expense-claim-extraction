@@ -224,3 +224,18 @@ def test_single_claim_target_currency_that_is_not_a_3_letter_code_is_422(outputs
 def test_header_currency_codes_and_aliases_are_accepted(outputs, tmp_path, value):
     r = client.post("/api/claims", json=body([item(stored(tmp_path, "rid-1"))], payout_currency=value))
     assert r.status_code == 200
+
+
+@pytest.mark.parametrize("month", ["2026-9", "2026-09\n", " 2026-09"])
+def test_claims_file_name_month_comes_from_the_parsed_month(outputs, tmp_path, month):
+    r = client.post("/api/claims", json=body([item(stored(tmp_path, "rid-1"))], claim_month=month))
+    assert r.status_code == 200
+    assert 'filename="Alex-Tan-2026-09-1receipts.xlsx"' in r.headers["content-disposition"]
+    assert [f.name for f in outputs.iterdir()] == ["Alex-Tan-2026-09-1receipts.xlsx"]
+
+
+def test_single_claim_file_name_month_comes_from_the_parsed_date(outputs, tmp_path):
+    payload = {**item(stored(tmp_path, "rid-1"), "2026-9-5"), "employee_name": "Alex Tan", "office": "SG"}
+    r = client.post("/api/claim", json=payload)
+    assert r.status_code == 200
+    assert 'filename="Alex-Tan-2026-09-rid-1.xlsx"' in r.headers["content-disposition"]

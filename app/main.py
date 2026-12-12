@@ -259,7 +259,7 @@ def create_claims(body: ClaimsRequest) -> FileResponse:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"claim_month must be YYYY-MM: {exc}") from exc
     items = _claim_items(body.items, body.employee_name, body.office, body.target_currency)
-    name = _claim_file_name(body.employee_name, f"{body.claim_month}-{len(items)}receipts")
+    name = _claim_file_name(body.employee_name, f"{year:04d}-{month:02d}-{len(items)}receipts")
     return _build_claim_file(name, items, header)
 
 
@@ -267,5 +267,6 @@ def create_claims(body: ClaimsRequest) -> FileResponse:
 def create_claim(body: ClaimRequest) -> FileResponse:
     """One receipt as a claim file; month and payout currency come from the receipt and the office."""
     items = _claim_items([body], body.employee_name, body.office, body.target_currency)
-    name = _claim_file_name(body.employee_name, f"{body.receipt_date[:7]}-{body.receipt_id[:8]}")
+    month = items[0][0].receipt_date.strftime("%Y-%m")
+    name = _claim_file_name(body.employee_name, f"{month}-{body.receipt_id[:8]}")
     return _build_claim_file(name, items, None)
