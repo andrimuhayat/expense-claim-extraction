@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+import lists
 import vision
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -18,6 +19,34 @@ UPLOADS_DIR.mkdir(exist_ok=True)
 _RECEIPT_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 router = APIRouter()
+
+
+@router.get("/api/categories")
+def categories() -> list[str]:
+    return lists.CATEGORIES
+
+
+@router.get("/api/countries")
+def countries() -> list[str]:
+    return lists.COUNTRIES_OF_BOOKING
+
+
+@router.get("/api/chargeable-options")
+def chargeable_options() -> list[str]:
+    return lists.CHARGEABLE_OPTIONS
+
+
+@router.get("/api/lists")
+def dropdown_lists() -> dict:
+    """The template's client and project names, validated-by, office currencies and claim descriptions."""
+    template = lists.template_lists()
+    return {
+        "clients": list(template.clients),
+        "projects": list(template.projects),
+        "validated_by": template.validated_by,
+        "office_currency": lists.OFFICE_CURRENCY,
+        "descriptions": {c: lists.description_for(c) for c in lists.CATEGORIES},
+    }
 
 
 @router.post("/api/extract")

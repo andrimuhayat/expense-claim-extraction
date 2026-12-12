@@ -1,7 +1,15 @@
+import hashlib
+
 import pytest
+from fastapi.testclient import TestClient
 from openpyxl import Workbook, load_workbook
 
 import lists
+import main
+
+# Taken at collection, before any test runs.
+TEMPLATE_SHA256 = hashlib.sha256(lists.TEMPLATE_PATH.read_bytes()).hexdigest()
+client = TestClient(main.app, base_url="http://127.0.0.1")
 
 
 @pytest.fixture
@@ -90,3 +98,41 @@ def test_template_is_opened_once_and_read_only(monkeypatch, fresh_cache):
     lists.template_lists()
     lists.template_lists()
     assert opened == [{"read_only": True, "data_only": True}]
+
+
+def test_categories_route_returns_the_29_template_categories():
+    response = client.get("/api/categories")
+    assert response.status_code == 200
+    body = response.json()
+    assert body == lists.CATEGORIES and len(body) == 29
+    assert (body[0], body[13], body[27], body[28]) == ("Supplies", "Meal", "Stationery", "Office equipment")
+    assert len(body[27]) == 10
+
+
+def test_countries_and_chargeable_routes_keep_the_ticket_order():
+    assert client.get("/api/countries").json() == [
+        "United States", "Indonesia", "Malaysia", "Singapore", "Vietnam", "Thailand", "Philippines", "India",
+        "Japan", "China", "Hong Kong", "Australia", "United Kingdom", "France", "Germany"]
+    assert client.get("/api/chargeable-options").json() == ["Yes to client", "Yes to other entity", "No"]
+
+
+def test_lists_route_serves_office_currency_and_one_description_per_category():
+    body = client.get("/api/lists").json()
+    assert body["office_currency"] == {"ID": "IDR", "MY": "MYR", "SG": "SGD"}
+    assert list(body["descriptions"]) == client.get("/api/categories").json()
+    d = body["descriptions"]
+    assert (d["Taxi"], d["Coffee"], d["Hotel"], d["Software"]) == ("Transport", "Meals", "Hotel", "Software")
+
+
+def test_lists_route_serves_clients_and_projects_from_the_template(fresh_cache):
+    d2, e2 = read_cells("Lists", "D2", "E2")
+    body = client.get("/api/lists").json()
+    for key, placeholder in (("clients", d2), ("projects", e2)):
+        assert placeholder.strip() in body[key]
+        assert len(body[key]) == len(set(body[key]))
+    assert isinstance(body["validated_by"], str)
+
+
+def test_the_template_bytes_are_unchanged_after_the_reads(fresh_cache):  # keep last in the file
+    client.get("/api/lists")
+    assert hashlib.sha256(lists.TEMPLATE_PATH.read_bytes()).hexdigest() == TEMPLATE_SHA256
