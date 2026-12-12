@@ -1,8 +1,12 @@
 """Part B of RCP-3: conversion to SGD, detail rows, checking and removal in the review table."""
+import io
 import re
+from pathlib import Path
 
+import pypdfium2
 from playwright.sync_api import expect
 
+SAMPLE_01 = Path(__file__).resolve().parents[3] / "samples" / "receipt-01-cafe-myr.png"
 META_TAIL = ", from most of the receipts: the form's Month and the Bank Indonesia rates for every amount."
 
 
@@ -12,6 +16,27 @@ def field(page, column, no):
 
 def sgd(page, no):
     return page.locator("tr.receipt").nth(no - 1).locator("td.sgd")
+
+
+def photo(page, no):
+    return page.locator("tr.receipt").nth(no - 1).locator("button.photo")
+
+
+def detail(page, no):
+    return page.locator("tr.receipt").nth(no - 1).locator("xpath=following-sibling::tr[1]")
+
+
+def blank_pdf(sizes):
+    """A synthetic PDF with one blank page per (width, height) in points (a copy of test_pdf's helper)."""
+    document = pypdfium2.PdfDocument.new()
+    try:
+        for width, height in sizes:
+            document.new_page(width, height)
+        buffer = io.BytesIO()
+        document.save(buffer)
+        return buffer.getvalue()
+    finally:
+        document.close()
 
 
 def rate_requests(page):
@@ -123,3 +148,67 @@ def test_the_claim_month_follows_most_receipts_and_reconverts_every_row(claim_pa
     expect(claim_page.locator("tr.receipt td.sgd")).to_have_text(["3.92"] * 3)
     expect(claim_page.locator("#sheetMeta")).to_have_text(
         "3 receipts dated Sep and Oct 2026. Claim month Sep 2026" + META_TAIL)
+
+
+def test_category_change_replaces_a_default_description_and_keeps_a_typed_one(claim_page, add_samples):
+    add_samples(1)
+    photo(claim_page, 1).click()
+    description = detail(claim_page, 1).get_by_label("Claim description", exact=True)
+    expect(description).to_have_value("Meals")
+    category = field(claim_page, "Category", 1)
+    category.select_option("Taxi")
+    expect(description).to_have_value("Transport")
+    description.fill("Team dinner")
+    category.select_option("Meal")
+    expect(description).to_have_value("Team dinner")
+    description.fill("")
+    category.select_option("Taxi")
+    expect(description).to_have_value("Transport")
+
+
+def test_the_photo_opens_a_detail_row_and_close_returns_focus_to_it(claim_page, add_samples):
+    add_samples(2)
+    first, row = photo(claim_page, 1), detail(claim_page, 1)
+    expect(row).to_be_hidden()
+    first.click()
+    expect(first).to_have_attribute("aria-expanded", "true")
+    expect(row).to_be_visible()
+    expect(row).to_have_class("detail")
+    expect(row.locator('td[colspan="9"]')).to_have_count(1)
+    expect(row.locator("img")).to_have_attribute("alt", "Receipt photo: Shop")
+    link = row.get_by_role("link", name="Open full size", exact=True)
+    expect(link).to_have_attribute("target", "_blank")
+    assert link.get_attribute("href") == row.locator("img").get_attribute("src")
+    remarks = row.get_by_label("Remarks", exact=True)
+    expect(remarks).to_have_js_property("tagName", "TEXTAREA")
+    expect(remarks).to_have_attribute("rows", "3")
+    expect(remarks).to_have_value("Lunch at Shop")
+    expect(row).to_contain_text("File: receipt-01-cafe-myr.png")
+    photo(claim_page, 2).click()
+    expect(row).to_be_visible()
+    expect(detail(claim_page, 2)).to_be_visible()
+    remarks.fill("Synthetic note")
+    assert claim_page.evaluate("() => [receipts[0].remarks, receipts[0].touched]") == ["Synthetic note", True]
+    row.get_by_role("button", name="Close", exact=True).click()
+    expect(row).to_be_hidden()
+    expect(first).to_have_attribute("aria-expanded", "false")
+    expect(first).to_be_focused()
+
+
+def test_a_pdf_the_server_rendered_shows_its_stored_png(claim_page, model):
+    claim_page.set_input_files("#fileInput", {"name": "trip.pdf", "mimeType": "application/pdf",
+                                              "buffer": blank_pdf([(200, 300)])})
+    expect(photo(claim_page, 1).locator("img")).to_have_attribute(
+        "src", re.compile(r"^/api/receipts/[0-9a-f-]{36}/image$"))
+    photo(claim_page, 1).click()
+    expect(detail(claim_page, 1).locator("img")).to_have_attribute("alt", "Receipt photo: Shop")
+    expect(detail(claim_page, 1).locator("object")).to_have_count(0)
+
+
+def test_a_pdf_named_file_the_server_did_not_render_previews_as_a_document(claim_page, model):
+    claim_page.set_input_files("#fileInput", {"name": "scan.pdf", "mimeType": "application/pdf",
+                                              "buffer": SAMPLE_01.read_bytes()})
+    expect(photo(claim_page, 1).locator(".doc")).to_have_count(1)
+    expect(photo(claim_page, 1).locator("img")).to_have_count(0)
+    photo(claim_page, 1).click()
+    expect(detail(claim_page, 1).locator('object[type="application/pdf"]')).to_have_attribute("aria-label", "Receipt Shop")

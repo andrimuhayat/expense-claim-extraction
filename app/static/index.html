@@ -36,6 +36,8 @@
   td.sgd[data-state="error"] { color:var(--bad); }
   #sheetMeta { color:var(--muted); font-size:13px; }
   td img { width:48px; height:48px; object-fit:cover; border:1px solid var(--line); border-radius:4px; display:block; }
+  .doc { display:block; width:48px; height:48px; line-height:48px; text-align:center; font-size:13px; border:1px solid var(--line); border-radius:4px; }
+  tr.detail img { width:auto; height:auto; max-width:100%; }
   .empty { color:var(--muted); text-align:center; padding:28px 10px; }
 </style>
 </head>
@@ -275,8 +277,27 @@ function createRow(r) {
   const currency = el('input', { maxLength: 3, autocomplete: 'off', spellcheck: false, value: r.currency });
   const amount = el('input', { inputMode: 'decimal', autocomplete: 'off',
     value: r.amount > 0 ? formatAmount(r.amount, r.currency) : (r.amount ?? '') });
+  const preview = r.isPdf ? el('object', { type: 'application/pdf', data: r.picture }) : el('img', { src: r.picture });
+  const description = el('input', { autocomplete: 'off', value: r.description });
+  const remarks = el('textarea', { rows: 3, value: r.remarks });
+  const close = el('button', { type: 'button', textContent: 'Close' });
   country.value = r.country;
   category.value = r.category;
+  // A date that is not YYYY-MM-DD, a country or category off the lists: the control shows empty, so the row holds empty.
+  Object.assign(r, { date: date.value, country: country.value, category: category.value, amount: parseAmount(amount.value) });
+  r.controls = { photo, date, country, category, currency, amount, preview };
+  r.no = el('td', { className: 'no' });
+  r.sgd = el('td', { className: 'num sgd' });
+  r.tr = el('tr', { className: 'receipt' }, r.no, el('td', {}, photo), el('td', {}, date), el('td', {}, country),
+    el('td', {}, category), el('td', {}, currency), el('td', { className: 'num' }, amount), r.sgd, el('td'));
+  r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 },
+    preview,
+    el('a', { href: r.picture, target: '_blank', rel: 'noopener', textContent: 'Open full size' }),
+    el('label', { className: 'field' }, 'Claim description', description),
+    el('label', { className: 'field' }, 'Remarks', remarks),
+    el('p', { textContent: 'File: ' + r.fileName }),
+    close));
+
   const edit = (key, value) => {
     r[key] = value;
     r.touched = true;
@@ -284,7 +305,15 @@ function createRow(r) {
   };
   date.addEventListener('input', () => edit('date', date.value));
   country.addEventListener('input', () => edit('country', country.value));
-  category.addEventListener('input', () => edit('category', category.value));
+  category.addEventListener('input', () => {
+    const defaults = templateLists.descriptions;
+    // A description the user typed stays; an empty or default one follows the category.
+    if (!r.description || r.description === defaults[r.category]) {
+      r.description = defaults[category.value] ?? '';
+      description.value = r.description;
+    }
+    edit('category', category.value);
+  });
   currency.addEventListener('input', () => {
     const upper = currency.value.toUpperCase();
     if (currency.value !== upper) {
@@ -302,14 +331,17 @@ function createRow(r) {
     r.amount = parseAmount(amount.value);
     render();
   });
-  // A date that is not YYYY-MM-DD, a country or category off the lists: the control shows empty, so the row holds empty.
-  Object.assign(r, { date: date.value, country: country.value, category: category.value, amount: parseAmount(amount.value) });
-  r.controls = { photo, date, country, category, currency, amount };
-  r.no = el('td', { className: 'no' });
-  r.sgd = el('td', { className: 'num sgd' });
-  r.tr = el('tr', { className: 'receipt' }, r.no, el('td', {}, photo), el('td', {}, date), el('td', {}, country),
-    el('td', {}, category), el('td', {}, currency), el('td', { className: 'num' }, amount), r.sgd, el('td'));
-  r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 }));
+  description.addEventListener('input', () => edit('description', description.value));
+  remarks.addEventListener('input', () => edit('remarks', remarks.value));
+  photo.addEventListener('click', () => {
+    r.detail.hidden = !r.detail.hidden;
+    photo.ariaExpanded = String(!r.detail.hidden);
+  });
+  close.addEventListener('click', () => {
+    r.detail.hidden = true;
+    photo.ariaExpanded = 'false';
+    photo.focus();
+  });
 }
 
 const COLUMN_LABELS = [['date', 'Date'], ['country', 'Country of booking'], ['category', 'Category'],
@@ -319,7 +351,8 @@ function labelRow(r, n) {
   const name = receiptName(r);
   r.no.textContent = String(n).padStart(2, '0');
   r.controls.photo.ariaLabel = `Photo and remarks, No. ${n}, ${name}`;
-  for (const img of r.controls.photo.querySelectorAll('img')) img.alt = `Receipt photo: ${name}`;
+  for (const img of [...r.tr.querySelectorAll('img'), ...r.detail.querySelectorAll('img')]) img.alt = `Receipt photo: ${name}`;
+  if (r.isPdf) r.controls.preview.ariaLabel = `Receipt ${name}`;
   for (const [key, column] of COLUMN_LABELS) r.controls[key].ariaLabel = `${column}, No. ${n}`;
 }
 
