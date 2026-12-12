@@ -2,7 +2,7 @@
 type: memory
 topic: decisions
 updated: 2026-12-12
-sources: [RCPC-2, RCPC-1, RCPC-5]
+sources: [RCPC-2, RCPC-1, RCPC-5, RCPC-3]
 ---
 # Decisions
 
@@ -13,3 +13,16 @@ sources: [RCPC-2, RCPC-1, RCPC-5]
 - Model reply that is valid JSON but no object (such as `[1, 2]`) in `parse_extraction_response` (`app/vision.py`): the skeleton's `ExtractionError`, so `POST /api/extract` answers 422, not the ticket's 500, and no test changes; shown at the plan gate and not overridden. Unreviewed: follow it, and flag it again. Assumed in RCPC-1.
 - Scope of a user-allowed edit to an existing test's expected values (`test_parse_turns_bad_values_into_none` in `app/tests/test_vision.py`): it also covers the input change that keeps the test green, here `"category": "Coffee"`, and no other line. Unreviewed: follow it, and flag it again. Assumed in RCPC-1.
 - Claim file name from `POST /api/claims` and `POST /api/claim` (`claim_file_name` in `app/api/claims.py`) when `employee_name` holds `/` or `\`: both become `-`, like spaces, so the file stays in `app/outputs/`; not the ticket's spaces-only rule, and no 422. Unreviewed: follow it, and flag it again. Assumed in RCPC-5.
+- Browser for the page tests in `app/tests/page/`: the installed Google Chrome, headless, through the pinned Playwright, with no pytest-playwright and no `playwright install`, so `make test` needs Chrome (docs/adr/0004-page-tests-drive-installed-chrome.md). Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Client and project lists in the page tests (`fixed_clock_and_lists` in `app/tests/page/conftest.py`): synthetic `Client A`, `Client C`, `Project A`, `Project C` and `Val Checker` through a monkeypatched `lists.template_lists`, because the template's real lists hold example names such as `Client B` and `Project B`. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Sign-off fields on the claim page (`validated_by`, `business_director`, `director` in `app/static/index.html`): reset at load with the other header fields, so nothing is kept between loads, and no autocomplete attribute. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Amount typed in a claim-page row (`parseAmount` in `app/static/index.html`): after the ticket's separator rules only plain digits with one optional decimal point count, so `0x10`, `1e3`, `-5` and `1.250.000` give no amount and `–`, while `1.250` reads as 1.25. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- In SGD cell when states overlap (`sgdState` in `app/static/index.html`): the ticket's state table is first-match, so an SGD row with no claim month shows `–`, and one pending plus one failed rate shows `rate…`. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- A receipt read after the template lists failed to load (claim-page queue): its queue entry fails with `Couldn't load the template lists. Is the app server still running?`, and it never joins the table with empty selects. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Claim-page queue entry when `POST /api/extract` gives no answer or the file's SHA-256 cannot be read: the skeleton's `The app did not answer.`; a non-2xx answer without `detail` gives the ticket's `The server could not read this receipt.`. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Capacity notice in the claim page's `#status` (`addFiles` in `app/static/index.html`): `The claim template holds 54 receipts; N files left out.` is written last and stays only until the next queue event, so the reading text replaces it when the first read ends. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Counts in the claim page's status texts: `All N receipt(s) read.` counts the receipts that joined since the queue was last empty and is rewritten while shown, N = 0 clears the status, and `K still need(s) a look` counts the rows still unchecked after Accept. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Download label on the claim page (`downloadState` in `app/static/index.html`): the ticket's first row "No receipts" means no receipts and an empty queue, so `Reading receipts…` shows while the first file is read, and `N unread: retry or remove` shows with no rows. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Accept on the claim page (`#acceptAllBtn`): checks the unflagged converted rows without setting `touched`, because the RCP-3 ticket says only edits and ticks set it. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Flagged rows in the claim page's review table: no checkbox and no Accept button until RCP-4 adds the Accept flow for "Needs a look". Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Row remove button in the claim page's review table: visible text `×`, tooltip `Remove` and aria-label `Remove No. N, <name>`, because the ticket names a tooltip. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
