@@ -697,10 +697,11 @@ async function downloadClaim() {
   setStatus('Building the claim file for ' + claim.rows.length + ' receipt(s)…', { progress: true });
   const failed = (detail) => { claim.statusKind = 'other'; setStatus("Couldn't build the claim file: " + detail, { error: true }); };
   try {
-    let response;
+    let response, file;
     try {
       response = await fetch('/api/claims', { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify(claimRequest(claim.rows, month)) });
+      if (response.ok) file = await response.blob();  // the connection can drop while the body arrives
     } catch (err) {
       return failed('the app server did not answer.');
     }
@@ -710,7 +711,7 @@ async function downloadClaim() {
     }
     const name = fileNameFrom(response.headers.get('content-disposition'));
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(await response.blob());
+    link.href = URL.createObjectURL(file);
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);

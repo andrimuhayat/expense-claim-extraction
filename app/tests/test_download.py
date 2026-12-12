@@ -189,6 +189,19 @@ def test_network_failure_shows_error_and_clears_busy(claim_page, stored_claim):
     expect(p.locator("#downloadBtn")).not_to_have_attribute("aria-busy", "true")
 
 
+def test_connection_drop_while_reading_the_file_shows_error_and_clears_busy(claim_page, stored_claim):
+    cp = two_checked(claim_page)
+    p = cp.page
+    # The headers arrive, then the body read fails as it does when the connection drops mid-download.
+    p.evaluate("() => { Response.prototype.blob = () => Promise.reject(new TypeError('network error')); }")
+    p.fill("#employee_name", "Alex Tan")
+    p.click("#downloadBtn")
+    expect(p.locator("#status")).to_have_text("Couldn't build the claim file: the app server did not answer.")
+    expect(p.locator("#status")).to_have_class("error")
+    expect(p.locator("#downloadLabel")).to_have_text("Download · 2 receipts")
+    expect(p.locator("#downloadBtn")).not_to_have_attribute("aria-busy", "true")
+
+
 def wait_held(cp, n):
     for _ in range(1000):
         if len(cp.held_extracts) >= n:
