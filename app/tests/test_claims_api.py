@@ -203,3 +203,24 @@ def test_single_claim_writer_failure_is_500(outputs, tmp_path):
     (tmp_path / "rid-bad.png").write_bytes(b"not an image")
     r = client.post("/api/claim", json={**item("rid-bad"), "employee_name": "Alex Tan", "office": "ID"})
     assert r.status_code == 500 and r.json()["detail"].startswith("Could not build the claim file: ")
+
+
+@pytest.mark.parametrize("field", ["payout_currency", "target_currency"])
+def test_header_currency_that_is_not_a_3_letter_code_is_422(outputs, tmp_path, field):
+    r = client.post("/api/claims", json=body([item(stored(tmp_path, "rid-1"))], **{field: 'X")'}))
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"] == ["body", field]
+    assert list(outputs.iterdir()) == []
+
+
+def test_single_claim_target_currency_that_is_not_a_3_letter_code_is_422(outputs, tmp_path):
+    payload = {**item(stored(tmp_path, "rid-1")), "employee_name": "Alex Tan", "office": "SG",
+               "target_currency": 'X")'}
+    r = client.post("/api/claim", json=payload)
+    assert (r.status_code, r.json()["detail"][0]["loc"]) == (422, ["body", "target_currency"])
+
+
+@pytest.mark.parametrize("value", ["SGD", " sgd ", "rm", "RM"])
+def test_header_currency_codes_and_aliases_are_accepted(outputs, tmp_path, value):
+    r = client.post("/api/claims", json=body([item(stored(tmp_path, "rid-1"))], payout_currency=value))
+    assert r.status_code == 200

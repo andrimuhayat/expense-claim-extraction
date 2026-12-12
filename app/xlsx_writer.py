@@ -5,6 +5,7 @@ Amounts are written as given; every converted value and total is an Excel formul
 from __future__ import annotations
 
 import calendar
+import re
 import shutil
 from dataclasses import dataclass
 from datetime import date
@@ -64,6 +65,9 @@ class ClaimHeader:
         self.target_currency = convert.code(self.target_currency)
         self.payout_currency = convert.code(
             self.payout_currency or lists.OFFICE_CURRENCY.get(self.office, self.target_currency))
+        for code in (self.target_currency, self.payout_currency):
+            if not re.fullmatch(r"[A-Z]{3}", code):  # the payout code sits inside a MATCH("...") formula
+                raise ValueError(f"'{code}' is not a 3-letter currency code")
 
     @classmethod
     def from_first_claim(cls, claim: Claim) -> ClaimHeader:
@@ -76,28 +80,36 @@ def _rate_currencies(header: ClaimHeader, items: list[tuple[Claim, Path]]) -> li
     return list(dict.fromkeys(codes))
 
 
+def _put(ws, ref: str, value) -> None:
+    """Write a value; a string stays text, so "=HYPERLINK(...)" from a user never becomes a live formula."""
+    cell = ws[ref]
+    cell.value = value
+    if isinstance(value, str):
+        cell.data_type = "s"
+
+
 def _fill_claim_sheet(ws, header: ClaimHeader, items: list[tuple[Claim, Path]]) -> None:
     for row in ws.iter_rows(min_row=FIRST_ROW, max_row=LAST_ROW, max_col=ws.max_column):
         for cell in row:
             cell.value = None
-    ws["D2"] = header.employee_name
-    ws["D3"] = header.payout_currency
-    ws["D4"] = calendar.month_name[header.claim_month]
-    ws["D5"] = header.office
-    ws["D6"] = "In 'Receipt' tab"
+    _put(ws, "D2", header.employee_name)
+    _put(ws, "D3", header.payout_currency)
+    _put(ws, "D4", calendar.month_name[header.claim_month])
+    _put(ws, "D5", header.office)
+    _put(ws, "D6", "In 'Receipt' tab")
     if header.validated_by is not None:
-        ws["C68"] = header.validated_by or None
+        _put(ws, "C68", header.validated_by or None)
     if header.business_director:
-        ws["B75"] = header.business_director
+        _put(ws, "B75", header.business_director)
     if header.director:
-        ws["D75"] = header.director
-    ws["G11"] = f"Amount in {header.target_currency}"
-    ws["G67"] = f"Total {header.target_currency}"
+        _put(ws, "D75", header.director)
+    _put(ws, "G11", f"Amount in {header.target_currency}")
+    _put(ws, "G67", f"Total {header.target_currency}")
     for i, (c, _) in enumerate(items):
         r = FIRST_ROW + i
         for column, value in zip("ABCDEF", (i + 1, c.receipt_date, c.description, c.country_of_booking,
                                             convert.code(c.actual_currency), c.amount_actual)):
-            ws[f"{column}{r}"] = value
+            _put(ws, f"{column}{r}", value)
 
 
 def _fit_image_to_cell(img, ws, row, column, margin=0.92):
@@ -149,21 +161,21 @@ def write_claims(template_path, output_path, items: list[tuple[Claim, Path]],
         ws[f"G{r}"] = f'=IF(E{r}="","",F{r}/INDEX($I$2:$I$9,MATCH(E{r},$H$2:$H$9,0)))'
         for column, value in zip("HIJKLMN", (c.category, c.client, c.project, c.project_code, c.chargeable,
                                              c.chargeable_other_entity, c.remarks)):
-            ws[f"{column}{r}"] = value
+            _put(ws, f"{column}{r}", value)
     _widen(ws, "IJKMN")
     ws["H1"] = None
     for r in range(2, 2 + RATE_ROWS):
         ws[f"H{r}"] = ws[f"I{r}"] = None
     for r, cur in enumerate(currencies, start=2):
-        ws[f"H{r}"] = cur
+        _put(ws, f"H{r}", cur)
         ws[f"I{r}"] = 1 if cur == header.target_currency else convert.rate_per_target(
             cur, header.target_currency, header.claim_year, header.claim_month)
         ws[f"I{r}"].number_format = "#,##0.0000"
     if "Expenses_for_Glints" in wb.sheetnames:
         g = wb["Expenses_for_Glints"]
         _fill_claim_sheet(g, header, items)
-        g["H11"] = f"Amount in {header.payout_currency}"
-        g["H67"] = f"Total {header.payout_currency}"
+        _put(g, "H11", f"Amount in {header.payout_currency}")
+        _put(g, "H67", f"Total {header.payout_currency}")
         for i, (c, _) in enumerate(items):
             r = FIRST_ROW + i
             g[f"G{r}"] = (f'=IF(E{r}="","",F{r}/INDEX(Expenses!$I$2:$I$9,'
@@ -172,7 +184,7 @@ def write_claims(template_path, output_path, items: list[tuple[Claim, Path]],
                           f'MATCH("{header.payout_currency}",Expenses!$H$2:$H$9,0)))')
             for column, value in zip("IJKLMNO", (c.client, c.client, c.project, c.project_code, c.chargeable,
                                                  c.chargeable_other_entity, c.remarks)):
-                g[f"{column}{r}"] = value
+                _put(g, f"{column}{r}", value)
         _widen(g, "IJKLNO")
     _add_receipts(wb["Receipt"], items)
     wb.save(output_path)

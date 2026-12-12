@@ -174,3 +174,25 @@ def test_width_is_capped_at_120(committed_cache, tmp_path):
     wb = load_workbook(write_claims(lists.TEMPLATE_PATH, tmp_path / "c.xlsx",
                                     [(claim(remarks="x" * 300), png(tmp_path, "a"))]))
     assert wb["Expenses"].column_dimensions["N"].width == 120
+
+
+def test_user_text_starting_with_equals_is_saved_as_text(committed_cache, tmp_path):
+    """A description or name such as =HYPERLINK(...) must not become a live formula in finance's Excel."""
+    evil = "=1+1"
+    text = dict(description=evil, country_of_booking=evil, client=evil, project=evil, project_code=evil,
+                chargeable_other_entity=evil, remarks=evil)
+    header = ClaimHeader(evil, "ID", 2026, 9, validated_by=evil, business_director=evil, director=evil)
+    wb = load_workbook(write_claims(lists.TEMPLATE_PATH, tmp_path / "c.xlsx",
+                                    [(claim(**text), png(tmp_path, "r1"))], header))
+    cells = {"Expenses": ["D2", "C68", "B75", "D75", "C12", "D12", "I12", "J12", "K12", "M12", "N12"],
+             "Expenses_for_Glints": ["D2", "C68", "B75", "D75", "C12", "D12", "I12", "J12", "K12", "L12", "N12",
+                                     "O12"]}
+    for sheet, refs in cells.items():
+        for ref in refs:
+            assert (sheet, ref, wb[sheet][ref].value, wb[sheet][ref].data_type) == (sheet, ref, evil, "s")
+
+
+@pytest.mark.parametrize("field", ["target_currency", "payout_currency"])
+def test_header_currency_that_is_not_a_3_letter_code_is_refused(field):
+    with pytest.raises(ValueError, match="is not a 3-letter currency code"):
+        ClaimHeader("Alex Tan", "ID", 2026, 9, **{field: 'X")'})

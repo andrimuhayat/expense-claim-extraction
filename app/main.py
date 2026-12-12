@@ -19,9 +19,10 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from pydantic import BaseModel, Field, Strict
+from pydantic import AfterValidator, BaseModel, Field, Strict
 
 import bi_rates
+import convert
 import lists
 import pdf_pages
 import vision
@@ -160,6 +161,16 @@ def receipt_image(receipt_id: str) -> FileResponse:
     raise HTTPException(status_code=404, detail="No stored image for this receipt; upload it again.")
 
 
+def _currency_code(value: str) -> str:
+    """A header currency: 3 letters A-Z after trimming, upper-casing and aliases such as RM."""
+    if not re.fullmatch(r"[A-Z]{3}", convert.code(value)):
+        raise ValueError("must be a 3-letter currency code")
+    return value
+
+
+CurrencyCode = Annotated[str, AfterValidator(_currency_code)]
+
+
 class ClaimItemIn(BaseModel):
     receipt_id: str
     receipt_date: str
@@ -181,8 +192,8 @@ class ClaimsRequest(BaseModel):
     employee_name: str
     office: str
     claim_month: str
-    target_currency: str = "SGD"
-    payout_currency: str | None = None
+    target_currency: CurrencyCode = "SGD"
+    payout_currency: CurrencyCode | None = None
     validated_by: str | None = None
     business_director: str | None = None
     director: str | None = None
@@ -192,7 +203,7 @@ class ClaimsRequest(BaseModel):
 class ClaimRequest(ClaimItemIn):
     employee_name: str
     office: str
-    target_currency: str = "SGD"
+    target_currency: CurrencyCode = "SGD"
 
 
 def _claim_items(items: list[ClaimItemIn], employee_name: str, office: str,
