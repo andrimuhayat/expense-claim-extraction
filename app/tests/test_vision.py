@@ -1,6 +1,9 @@
+import json
+
 import pytest
 import requests
 
+import lists
 import vision
 
 
@@ -98,3 +101,100 @@ def test_connection_failure_hides_the_key(monkeypatch):
         vision.extract_receipt_images([("image/png", b"x")])
     assert "test-key" not in str(info.value)
     assert "ConnectionError" in str(info.value)
+
+
+def reply(**fields):
+    base = {"vendor": None, "date": None, "amount": None, "currency": None,
+            "category": "Meal", "country_of_booking": None, "remarks": None}
+    return json.dumps({**base, **fields})
+
+
+def test_parse_maps_category_to_description_and_drops_payment_details():
+    r = vision.parse_extraction_response(
+        '{"vendor": "KLIA Ekspres", "date": "2026-10-22", "amount": 55, "currency": "MYR", '
+        '"category": "Transportation fee", "remarks": "Airport train, KL Sentral to Terminal 1; paid by card 5540"}')
+    assert (r.category, r.description, r.remarks) == (
+        "Transportation fee", "Transport", "KLIA Ekspres: Airport train, KL Sentral to Terminal 1")
+
+
+@pytest.mark.parametrize("vendor, category, remarks, expected", [
+    ("Traveloka", "Flight",
+     "Traveloka: flights JKT-SIN 5 Oct and SIN-JKT 9 Oct, Rp50,000 service fee incl. PPN, "
+     "paid Bank Virtual Account, receipt #1234567890123456789",
+     "Traveloka: flights JKT-SIN 5 Oct and SIN-JKT 9 Oct"),
+    ("Massuro T3I 02", "Meal", "Nasi goreng at Massuro, Soekarno-Hatta Terminal 3",
+     "Nasi goreng at Massuro, Soekarno-Hatta Terminal 3"),
+    ("Fore Coffee", "Coffee", "Iced latte at Fore Coffee; paid BCA", "Iced latte at Fore Coffee"),
+    ("O'Briens", "Meal", "Lunch at O'Briens, KLIA airport", "Lunch at O'Briens, KLIA airport"),
+])
+def test_remarks_drop_noise_and_keep_the_vendor_named(vendor, category, remarks, expected):
+    assert vision.parse_extraction_response(reply(vendor=vendor, category=category, remarks=remarks)).remarks == expected
+
+
+def test_coffee_category_gives_meals_description():
+    assert vision.parse_extraction_response(reply(vendor="Fore Coffee", category="Coffee")).description == "Meals"
+
+
+@pytest.mark.parametrize("vendor, remarks, expected", [
+    ("Kopi Satu", None, "Kopi Satu"),
+    (None, "Taxi to the office", "Taxi to the office"),
+    (None, None, None),
+    ("O’Briens", "Lunch at O'Briens, KLIA airport", "Lunch at O'Briens, KLIA airport"),
+    ("7-11", "Snacks for the team", "7-11: Snacks for the team"),
+])
+def test_vendor_rule_fills_or_prefixes_remarks(vendor, remarks, expected):
+    assert vision.parse_extraction_response(reply(vendor=vendor, remarks=remarks)).remarks == expected
+
+
+def test_category_matches_case_insensitively_and_null_fields_stay_none():
+    r = vision.parse_extraction_response(reply(category="coffee"))
+    assert r.category == "Coffee"
+    assert (r.vendor, r.date, r.amount, r.currency, r.country_of_booking, r.remarks) == (None,) * 6
+
+
+def test_padded_category_returns_the_list_spelling():
+    assert vision.parse_extraction_response(reply(category=" hotel ")).category == "Hotel"
+
+
+@pytest.mark.parametrize("value, shown", [("Snacks", "Snacks"), (None, "None")])
+def test_category_outside_the_template_raises_invalid_category(value, shown):
+    with pytest.raises(vision.InvalidCategory) as info:
+        vision.parse_extraction_response(reply(category=value))
+    assert isinstance(info.value, vision.ExtractionError)
+    assert str(info.value) == (
+        f"Model returned category '{shown}', which is not one of the template's fixed values: {lists.CATEGORIES}")
+
+
+def test_reply_without_a_category_key_is_not_handled():
+    with pytest.raises(KeyError):
+        vision.parse_extraction_response('{"vendor": "Kopi Satu"}')
+
+
+def test_date_amount_and_currency_pass_through_as_given():
+    r = vision.parse_extraction_response(reply(date="3 Oct 2026", amount="1,250.00", currency="myr"))
+    assert (r.date, r.amount, r.currency) == ("3 Oct 2026", "1,250.00", "myr")
+    missing = vision.parse_extraction_response('{"category": "Taxi"}')
+    assert (missing.date, missing.amount, missing.currency) == (None, None, None)
+
+
+def test_reply_that_is_not_json_quotes_the_reply():
+    with pytest.raises(vision.ExtractionError, match=r"^Model response was not valid JSON: 'not json at all'$"):
+        vision.parse_extraction_response("not json at all")
+
+
+def test_reply_in_a_json_fence_parses():
+    assert vision.parse_extraction_response(f"```json\n{reply(category='Taxi')}\n```").category == "Taxi"
+
+
+@pytest.mark.parametrize("given, expected", [("malaysia", "Malaysia"), ("Brazil", None), (None, None)])
+def test_country_of_booking_matches_the_list(given, expected):
+    assert vision.parse_extraction_response(reply(country_of_booking=given)).country_of_booking == expected
+
+
+def test_response_fields_carry_the_new_fields_but_not_the_raw_reply():
+    text = reply(category="Hotel", country_of_booking="Singapore")
+    r = vision.parse_extraction_response(text)
+    assert r.raw_response == text
+    assert list(r.response_fields()) == [
+        "vendor", "date", "amount", "currency", "remarks", "category", "description", "country_of_booking"]
+    assert list(r.as_dict()) == ["vendor", "date", "amount", "currency", "remarks"]

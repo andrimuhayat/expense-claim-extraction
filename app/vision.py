@@ -15,6 +15,8 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
+import lists
+
 load_dotenv(Path(__file__).parent / ".env")
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -30,24 +32,44 @@ _PROMPT = (
     "State only what the receipt shows."
 )
 
-_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_REMARK_NOISE = re.compile(
+    r"\b(card|visa|master ?card|amex|debit|credit|ending|paid|payment|cash|qris|gopay|ovo|grabpay|"
+    r"virtual account|tax|vat|ppn|gst|sst|service (fee|charge)|incl|receipt|ref|reference|"
+    r"booking (no|number|code|ref)|order (id|no|number)|invoice|transaction)\b|#|\d{6,}",
+    re.IGNORECASE,
+)
 
 
 class ExtractionError(RuntimeError):
     """The receipt could not be read. The message is shown to the user."""
 
 
+class InvalidCategory(ExtractionError):
+    """The model named a category that is not in the template's list."""
+
+
 @dataclass
 class ExtractedReceipt:
     vendor: str | None
+    # date, amount and currency are the model's JSON values as given.
     date: str | None
-    amount: float | None
+    amount: float | str | None
     currency: str | None
     remarks: str | None
+    category: str | None = None
+    description: str | None = None
+    country_of_booking: str | None = None
+    raw_response: str | None = None
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        """The skeleton's five fields."""
+        return {k: getattr(self, k) for k in ("vendor", "date", "amount", "currency", "remarks")}
+
+    def response_fields(self) -> dict:
+        """Every field the extract endpoint returns: all but the raw reply."""
+        fields = asdict(self)
+        del fields["raw_response"]
+        return fields
 
 
 def settings() -> dict:
@@ -109,36 +131,34 @@ def _error_text(response: requests.Response) -> str:
 
 def parse_extraction_response(content: str) -> ExtractedReceipt:
     """Pure parsing step: unit-tested without a network call."""
-    text = _FENCE.sub("", (content or "").strip()).strip()
+    text = (content or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+        if text[:4].lower() == "json":
+            text = text[4:]
     try:
         data = json.loads(text)
     except ValueError as exc:
-        raise ExtractionError("Gemini's answer was not JSON.") from exc
+        raise ExtractionError(f"Model response was not valid JSON: {content!r}") from exc
     if not isinstance(data, dict):
         raise ExtractionError("Gemini's answer was not a JSON object.")
 
-    amount = data.get("amount")
-    if isinstance(amount, str):
-        try:
-            amount = float(amount.replace(",", ""))
-        except ValueError:
-            amount = None
-    elif isinstance(amount, bool) or not isinstance(amount, (int, float)):
-        amount = None
-
-    date = data.get("date")
-    if not (isinstance(date, str) and _DATE.match(date)):
-        date = None
-
-    currency = data.get("currency")
-    currency = currency.strip().upper() if isinstance(currency, str) and currency.strip() else None
-
+    # A reply without a category key is not caught: the request ends with status 500 (ticket RCP-1).
+    category = _match(data["category"], lists.CATEGORIES)
+    if category is None:
+        raise InvalidCategory(f"Model returned category '{data['category']}', which is not one of "
+                              f"the template's fixed values: {lists.CATEGORIES}")
+    vendor = _text(data.get("vendor"))
     return ExtractedReceipt(
-        vendor=_text(data.get("vendor")),
-        date=date,
-        amount=float(amount) if amount is not None else None,
-        currency=currency,
-        remarks=_text(data.get("remarks")),
+        vendor=vendor,
+        date=data.get("date"),
+        amount=data.get("amount"),
+        currency=data.get("currency"),
+        remarks=_vendor_named(vendor, _drop_noise(_text(data.get("remarks")))),
+        category=category,
+        description=lists.description_for(category),
+        country_of_booking=_match(data.get("country_of_booking"), lists.COUNTRIES_OF_BOOKING),
+        raw_response=content,
     )
 
 
@@ -147,3 +167,32 @@ def _text(value) -> str | None:
         return None
     value = value.strip()
     return value or None
+
+
+def _match(value, choices: list[str]) -> str | None:
+    """The list's spelling of a value, compared case-insensitively after stripping."""
+    if not isinstance(value, str):
+        return None
+    wanted = value.strip().lower()
+    return next((choice for choice in choices if choice.lower() == wanted), None)
+
+
+def _drop_noise(text: str | None) -> str | None:
+    """Drops the parts that name payment, tax, totals or reference numbers."""
+    if text is None:
+        return None
+    parts = [p.strip() for p in re.split(r";|,(?!\d)", text) if p.strip()]  # "Rp50,000" stays whole
+    kept = [p for p in parts if not _REMARK_NOISE.search(p)]
+    return ", ".join(kept) if kept else text.strip()
+
+
+def _vendor_named(vendor: str | None, remarks: str | None) -> str | None:
+    """Remarks that name the vendor; the vendor alone when there are no remarks."""
+    if vendor is None or remarks is None:
+        return remarks or vendor
+    norm_vendor = vendor.lower().replace("’", "'")
+    word = re.search(r"[\w']{3,}", norm_vendor)
+    first_word = word.group() if word else norm_vendor[:8]
+    if first_word in remarks.lower().replace("’", "'"):
+        return remarks
+    return f"{vendor}: {remarks}"
