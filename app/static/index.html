@@ -92,6 +92,8 @@
 const $ = (id) => document.getElementById(id);
 const OFFICE_CURRENCY = { ID: 'IDR', MY: 'MYR', SG: 'SGD' };
 const LISTS_ERROR = "Couldn't load the template lists. Is the app server still running?";
+const WHOLE_CURRENCIES = ['IDR', 'JPY', 'KRW', 'VND'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 let templateLists = { office_currency: OFFICE_CURRENCY };
 let headerChanged = false;
 
@@ -133,6 +135,47 @@ function setStatus(text, opts = {}) {
   msg.className = 'msg';
   msg.textContent = text;
   line.append(msg);
+}
+
+// "1.234,56" and "1,234.56": the later separator is the decimal mark. "12,5": a comma with 1 or 2 digits after it.
+function parseAmount(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  let text = String(value ?? '').replace(/\s/g, '');
+  const comma = text.lastIndexOf(','), dot = text.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) text = comma > dot ? text.replace(/\./g, '').replace(',', '.') : text.replace(/,/g, '');
+  else if (comma >= 0) text = /^\d+,\d{1,2}$/.test(text) ? text.replace(',', '.') : text.replace(/,/g, '');
+  return /^(\d+\.?\d*|\.\d+)$/.test(text) ? Number(text) : null;
+}
+
+function formatAmount(value, currency) {
+  return value.toFixed(WHOLE_CURRENCIES.includes(currency) ? 0 : 2);
+}
+
+function formatSgd(value) {
+  return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// The rule of convert.claim_month: the month with most receipts, a tie going to the later month.
+function claimMonth(dates) {
+  const counts = {};
+  for (const date of dates) {
+    const month = String(date || '').slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(month)) counts[month] = (counts[month] || 0) + 1;
+  }
+  return Object.keys(counts).reduce((best, m) =>
+    (!best || counts[m] > counts[best] || (counts[m] === counts[best] && m > best) ? m : best), '');
+}
+
+function monthLabel(month) {
+  return MONTH_NAMES[Number(month.slice(5, 7)) - 1] + ' ' + month.slice(0, 4);
+}
+
+function monthSpan(months) {
+  const sorted = [...new Set(months)].sort();
+  const oneYear = sorted.every((m) => m.slice(0, 4) === sorted[0].slice(0, 4));
+  const names = sorted.map((m) => (oneYear ? MONTH_NAMES[Number(m.slice(5, 7)) - 1] : monthLabel(m)));
+  const text = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.join('');
+  return oneYear && sorted.length ? text + ' ' + sorted[0].slice(0, 4) : text;
 }
 
 async function getJson(url) {
