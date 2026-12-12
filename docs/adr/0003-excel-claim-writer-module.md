@@ -14,8 +14,16 @@ the claim in the browser and needs one request that returns the file. The app is
   `main` or FastAPI. It copies the template, never modifies it, adds no sheet, and writes converted amounts
   as Excel formulas over the rate table `Expenses!H2:I9`; Python does no arithmetic on amounts.
 - `app/main.py` validates requests with pydantic models, maps `ValueError` from building `Claim` or
-  `ClaimHeader` to 422 and any writer failure to 500, and serves the file from `app/outputs/` (created at
-  start-up, git-ignored) via `POST /api/claims` and `POST /api/claim`.
+  `ClaimHeader` to 422 and any writer failure to 500, and saves the file in `app/outputs/` (created at
+  start-up, git-ignored) via `POST /api/claims` and `POST /api/claim`. Each build writes a temporary file
+  that replaces the named file only on success, and the response sends the bytes that request built.
+- The 500 detail is `Could not build the claim file: <error>` with the error's text (capacity, Bank
+  Indonesia rate), except for `OSError`, including Pillow's unreadable-image error, whose text can hold a
+  server path: only its type is sent. The cause is logged with its stacktrace.
+- Request bounds, so a huge body cannot tie up the app: a claim body over 8 MiB (`Content-Length`) gets 413
+  `The claim request is too large.` before it is read; more than 100 items or a text field over 1000
+  characters gets the framework's 422 (check 1). The item bound stays above the template's 54 rows, so 55
+  to 100 items still reach the writer and get its 500 (check 7).
 - A stored upload is found only by an id matching `[A-Za-z0-9-]{1,64}` in full, in all routes.
 
 Rejected: generating the workbook from scratch, because only the template's own dropdowns, layout and
