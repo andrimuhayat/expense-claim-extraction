@@ -1,4 +1,6 @@
 """RCP-5 part C: the page's Download sends the whole claim and saves the Excel file."""
+import shutil
+import subprocess
 from datetime import date
 
 import pytest
@@ -215,3 +217,43 @@ def test_read_settling_after_download_shows_reading_status(claim_page, stored_cl
     cp.release_extract(2, body={**SHOP, "receipt_id": "rid-3"})
     expect(p.locator("#sheet tr.receipt")).to_have_count(3)
     expect(p.locator("#status")).to_contain_text("All 3 receipts read.")
+
+
+def download_alex_tan(claim_page, path):
+    cp = two_checked(claim_page)
+    p = cp.page
+    p.fill("#employee_name", "Alex Tan")
+    with p.expect_download() as d:
+        p.click("#downloadBtn")
+    d.value.save_as(path)
+    return p
+
+
+def test_downloaded_totals_equal_the_slip(claim_page, stored_claim, tmp_path):
+    p = download_alex_tan(claim_page, tmp_path / "dl.xlsx")
+    wb = load_workbook(tmp_path / "dl.xlsx")
+    e, g = wb["Expenses"], wb["Expenses_for_Glints"]
+    rates = {e[f"H{r}"].value: e[f"I{r}"].value for r in range(2, 10) if e[f"H{r}"].value}
+    rows = [r for r in range(12, 66) if e[f"E{r}"].value]
+    assert all(e[f"G{r}"].value == f'=IF(E{r}="","",F{r}/INDEX($I$2:$I$9,MATCH(E{r},$H$2:$H$9,0)))' for r in rows)
+    assert (e["G66"].value, g["H66"].value) == ("=SUM(G2:G65)", "=SUM(H12:H65)")
+    # What a spreadsheet program computes from those formulas: G2:G11 hold no number.
+    g66 = sum(e[f"F{r}"].value / rates[e[f"E{r}"].value] for r in rows)
+    h66 = sum(e[f"F{r}"].value / rates[e[f"E{r}"].value] * rates[g["D3"].value] for r in rows)
+    assert format(g66, ",.2f") == "20.40" == p.locator("#total").inner_text()
+    assert p.locator("#totalCur").inner_text() == "TOTAL SGD"
+    assert format(h66, ",.2f") == "290,865.30"
+    assert e["G66"].number_format == g["H66"].number_format == "#,##0.00"
+    assert (e["D3"].value, e["D4"].value) == ("IDR", "October")
+
+
+def test_libreoffice_recalculates_the_same_totals(claim_page, stored_claim, tmp_path):
+    soffice = shutil.which("soffice")
+    if not soffice:
+        pytest.skip("soffice not installed: LibreOffice recalculation not run; a person checks AC14 in a spreadsheet")
+    download_alex_tan(claim_page, tmp_path / "dl.xlsx")
+    subprocess.run([soffice, "--headless", "--convert-to", "xlsx", "--outdir", str(tmp_path / "lo"),
+                    str(tmp_path / "dl.xlsx")], check=True, timeout=120)
+    wb = load_workbook(tmp_path / "lo" / "dl.xlsx", data_only=True)
+    assert round(wb["Expenses"]["G66"].value, 2) == 20.40
+    assert round(wb["Expenses_for_Glints"]["H66"].value, 2) == 290865.30
