@@ -99,10 +99,27 @@ def _fill_claim_sheet(ws, header: ClaimHeader, items: list[tuple[Claim, Path]]) 
             ws[f"{column}{r}"] = value
 
 
+def _widen(ws, columns: str) -> None:
+    for letter in columns:
+        longest = max((len(str(ws[f"{letter}{r}"].value)) for r in range(FIRST_ROW, LAST_ROW + 1)
+                       if ws[f"{letter}{r}"].value is not None), default=0)
+        needed = min(longest + 2, 120)
+        dim = ws.column_dimensions[letter]
+        current = dim.width if dim.customWidth else 8.43  # openpyxl reports 13 for a column with no width
+        if needed > current:
+            dim.width = needed
+
+
 def write_claims(template_path, output_path, items: list[tuple[Claim, Path]],
                  header: ClaimHeader | None = None) -> Path:
+    if not items:
+        raise ValueError("write_claims needs at least one (Claim, receipt_image_path) item")
+    if len(items) > LAST_ROW - FIRST_ROW + 1:
+        raise ValueError(f"{len(items)} claims exceed the template's data range (rows 12-65, 54 max)")
     header = header or ClaimHeader.from_first_claim(items[0][0])
     currencies = _rate_currencies(header, items)
+    if len(currencies) > RATE_ROWS:
+        raise ValueError(f"{len(currencies)} currencies need rates, but the template's rate table (H2:I9) holds 8.")
     output_path = Path(output_path)
     shutil.copyfile(template_path, output_path)
     wb = load_workbook(output_path)
@@ -114,6 +131,7 @@ def write_claims(template_path, output_path, items: list[tuple[Claim, Path]],
         for column, value in zip("HIJKLMN", (c.category, c.client, c.project, c.project_code, c.chargeable,
                                              c.chargeable_other_entity, c.remarks)):
             ws[f"{column}{r}"] = value
+    _widen(ws, "IJKMN")
     ws["H1"] = None
     for r in range(2, 2 + RATE_ROWS):
         ws[f"H{r}"] = ws[f"I{r}"] = None
@@ -122,6 +140,21 @@ def write_claims(template_path, output_path, items: list[tuple[Claim, Path]],
         ws[f"I{r}"] = 1 if cur == header.target_currency else convert.rate_per_target(
             cur, header.target_currency, header.claim_year, header.claim_month)
         ws[f"I{r}"].number_format = "#,##0.0000"
+    if "Expenses_for_Glints" in wb.sheetnames:
+        g = wb["Expenses_for_Glints"]
+        _fill_claim_sheet(g, header, items)
+        g["H11"] = f"Amount in {header.payout_currency}"
+        g["H67"] = f"Total {header.payout_currency}"
+        for i, (c, _) in enumerate(items):
+            r = FIRST_ROW + i
+            g[f"G{r}"] = (f'=IF(E{r}="","",F{r}/INDEX(Expenses!$I$2:$I$9,'
+                          f'MATCH(E{r},Expenses!$H$2:$H$9,0)))')
+            g[f"H{r}"] = (f'=IF(G{r}="","",G{r}*INDEX(Expenses!$I$2:$I$9,'
+                          f'MATCH("{header.payout_currency}",Expenses!$H$2:$H$9,0)))')
+            for column, value in zip("IJKLMNO", (c.client, c.client, c.project, c.project_code, c.chargeable,
+                                                 c.chargeable_other_entity, c.remarks)):
+                g[f"{column}{r}"] = value
+        _widen(g, "IJKLNO")
     wb.save(output_path)
     return output_path
 

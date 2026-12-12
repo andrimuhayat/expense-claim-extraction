@@ -118,3 +118,59 @@ def test_sgd_only_claim_makes_no_rate_lookup(tmp_path, monkeypatch):
     item = (claim(office="SG", actual_currency="SGD", amount_actual=20.0), png(tmp_path, "a"))
     ws = load_workbook(write_claims(lists.TEMPLATE_PATH, tmp_path / "c.xlsx", [item]))["Expenses"]
     assert (ws["H2"].value, ws["I2"].value, ws["H3"].value) == ("SGD", 1, None)
+
+
+def test_glints_sheet_mirrors_rows_and_converts_to_payout(committed_cache, alex_tan_items, tmp_path):
+    header = ClaimHeader("Alex Tan", "ID", 2026, 9, validated_by="Sam Lee", business_director="Jo Lim",
+                         director="Kim Park")
+    wb = load_workbook(write_claims(lists.TEMPLATE_PATH, tmp_path / "c.xlsx", alex_tan_items, header))
+    e, g = wb["Expenses"], wb["Expenses_for_Glints"]
+    for r in (12, 13):
+        assert [g[f"{c}{r}"].value for c in "ABCDEF"] == [e[f"{c}{r}"].value for c in "ABCDEF"]
+    assert g["G12"].value == '=IF(E12="","",F12/INDEX(Expenses!$I$2:$I$9,MATCH(E12,Expenses!$H$2:$H$9,0)))'
+    assert g["H12"].value == '=IF(G12="","",G12*INDEX(Expenses!$I$2:$I$9,MATCH("IDR",Expenses!$H$2:$H$9,0)))'
+    assert g["I12"].value == g["J12"].value == "Client A"
+    assert (g["K12"].value, g["L12"].value, g["M12"].value, g["O12"].value) == (
+        "Project A", "PRJ-0001", "Yes to client", e["N12"].value)
+    assert (g["G11"].value, g["H11"].value, g["G67"].value, g["H67"].value) == (
+        "Amount in SGD", "Amount in IDR", "Total SGD", "Total IDR")
+    for ws in (e, g):
+        assert (ws["C68"].value, ws["B75"].value, ws["D75"].value) == ("Sam Lee", "Jo Lim", "Kim Park")
+        assert [ws[f"D{r}"].value for r in range(2, 7)] == ["Alex Tan", "IDR", "September", "ID", "In 'Receipt' tab"]
+    assert (e["G66"].value, g["G66"].value, g["H66"].value) == ("=SUM(G2:G65)", "=SUM(G2:G65)", "=SUM(H12:H65)")
+
+
+def test_empty_validated_by_empties_c68_and_none_keeps_template(committed_cache, alex_tan_items, tmp_path):
+    header = ClaimHeader("Alex Tan", "ID", 2026, 9, validated_by="")
+    wb = load_workbook(write_claims(lists.TEMPLATE_PATH, tmp_path / "c.xlsx", alex_tan_items, header))
+    assert wb["Expenses"]["C68"].value is None
+    template = load_workbook(lists.TEMPLATE_PATH)["Expenses"]
+    kept = load_workbook(write_claims(lists.TEMPLATE_PATH, tmp_path / "d.xlsx", alex_tan_items))["Expenses"]
+    assert (kept["C68"].value, kept["B75"].value) == (template["C68"].value, template["B75"].value)
+
+
+def test_refused_writes_leave_no_file(tmp_path, committed_cache):
+    out = tmp_path / "c.xlsx"
+    with pytest.raises(ValueError, match="write_claims needs at least one \\(Claim, receipt_image_path\\) item"):
+        write_claims(lists.TEMPLATE_PATH, out, [])
+    with pytest.raises(ValueError, match="55 claims exceed the template's data range \\(rows 12-65, 54 max\\)"):
+        write_claims(lists.TEMPLATE_PATH, out, [(claim(), png(tmp_path, "a"))] * 55)
+    seven = ["USD", "EUR", "GBP", "AUD", "JPY", "THB", "MYR"]  # plus SGD and IDR makes 9
+    with pytest.raises(ValueError, match="9 currencies need rates, but the template's rate table \\(H2:I9\\) holds 8."):
+        write_claims(lists.TEMPLATE_PATH, out, [(claim(actual_currency=c), png(tmp_path, "a")) for c in seven])
+    assert not out.exists()
+
+
+def test_long_remark_widens_and_short_values_keep_width(committed_cache, tmp_path):
+    item = (claim(remarks="x" * 82, project_code="PRJ-0001", project="P" * 20), png(tmp_path, "a"))
+    wb = load_workbook(write_claims(lists.TEMPLATE_PATH, tmp_path / "c.xlsx", [item]))
+    assert wb["Expenses"].column_dimensions["N"].width == 84
+    assert wb["Expenses_for_Glints"].column_dimensions["O"].width == 84
+    assert wb["Expenses"].column_dimensions["K"].width == pytest.approx(31.1)
+    assert wb["Expenses"].column_dimensions["J"].width == 22  # the template sets no width for J
+
+
+def test_width_is_capped_at_120(committed_cache, tmp_path):
+    wb = load_workbook(write_claims(lists.TEMPLATE_PATH, tmp_path / "c.xlsx",
+                                    [(claim(remarks="x" * 300), png(tmp_path, "a"))]))
+    assert wb["Expenses"].column_dimensions["N"].width == 120
