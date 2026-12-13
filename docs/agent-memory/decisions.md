@@ -1,8 +1,8 @@
 ---
 type: memory
 topic: decisions
-updated: 2026-12-12
-sources: [RCPC-2, RCPC-1, RCPC-5, RCPC-3]
+updated: 2026-12-13
+sources: [RCPC-2, RCPC-1, RCPC-5, RCPC-3, RCPC-4]
 ---
 # Decisions
 
@@ -24,5 +24,13 @@ sources: [RCPC-2, RCPC-1, RCPC-5, RCPC-3]
 - Counts in the claim page's status texts: `All N receipt(s) read.` counts the receipts that joined since the queue was last empty and is rewritten while shown, N = 0 clears the status, and `K still need(s) a look` counts the rows still unchecked after Accept. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
 - Download label on the claim page (`downloadState` in `app/static/index.html`): the ticket's first row "No receipts" means no receipts and an empty queue, so `Reading receipts…` shows while the first file is read, and `N unread: retry or remove` shows with no rows. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
 - Accept on the claim page (`#acceptAllBtn`): checks the unflagged converted rows without setting `touched`, because the RCP-3 ticket says only edits and ticks set it. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
-- Flagged rows in the claim page's review table: no checkbox and no Accept button until RCP-4 adds the Accept flow for "Needs a look". Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Flagged rows in the claim page's review table: RCP-3 gave them no checkbox and no Accept button; RCP-4 added the Accept flow, so a row under "Needs a look" holds an `Accept` button (`Keep both` when a duplicate is its only flag) where the checkbox was. Unreviewed: follow it, and flag it again. Assumed in RCPC-3 and RCPC-4.
 - Row remove button in the claim page's review table: visible text `×`, tooltip `Remove` and aria-label `Remove No. N, <name>`, because the ticket names a tooltip. Unreviewed: follow it, and flag it again. Assumed in RCPC-3.
+- Existing page tests that RCP-4's duplicate, slip and checkbox rules broke (`test_three_sample_images_join_as_rows_01_to_03_with_the_model_values` in `app/tests/page/test_reading_queue.py` and eight tests in `app/tests/page/test_review_table.py`): the user approved all 9 edits, option A of the RCPC-4 Plan: expected order `["02", "03", "01"]` in `test_reading_queue.py`; in `test_review_table.py`, one October date per sample through the `model` fixture or a test-local per-file monkeypatch of `vision.extract_receipt_images`, office `SG` before the SGD-only upload, and the blocked row's box shown unticked with `receipts[0].checked` still true; no conftest change, not a helper rewrite and not dropping the ticket's rules. Decided by a person in RCPC-4.
+- Pointer-guard test on the claim page (`test_a_click_that_takes_focus_from_a_row_about_to_move_lands_on_its_target` in `app/tests/page/test_flags.py`): it holds the press 50 ms with `click(delay=50)`, because a plain click passed with the guard switched off. Unreviewed: follow it, and flag it again. Assumed in RCPC-4.
+- Duplicate box in a claim-page detail row (`renderDupBox` in `app/static/index.html`): rebuilt when its heading type, its line text or the other receipt's picture changes, not on `<type>:<N>` alone, so an edit to the other row leaves no stale line. Unreviewed: follow it, and flag it again. Assumed in RCPC-4.
+- Claim-page row that moved under "Needs a look" only for a failed rate (`r.rateOnly` in `render`, `app/static/index.html`): it returns to the unflagged group, while untouched and with no flag left, once its In SGD is ok, not while the retried rate still loads. Unreviewed: follow it, and flag it again. Assumed in RCPC-4.
+- `remarks` of a claim item that the claim page's Download sends when the model gave no remarks (`app/tests/page/test_download.py`): the vendor name, such as `Kedai Satu`, because `_vendor_named` in `app/vision.py` gives the vendor as the remarks. Unreviewed: follow it, and flag it again. Assumed in RCPC-4.
+- Endpoint behind the claim page's Download (`downloadClaim` and `claimBody` in `app/static/index.html`): `POST /api/claims` with the header fields and `items[]`, which names the file `<name>-<YYYY-MM>-<N>receipts.xlsx`, not the one-receipt `POST /api/claim`, and no server change. Unreviewed: follow it, and flag it again. Assumed in RCPC-4.
+- IDR rate on the claim page and its rate slip (`app/static/index.html`): never requested from `/api/rates`; the page uses rate 1, so a claim reimbursed in IDR requests only the `SGD` rate besides its receipts' currencies. Unreviewed: follow it, and flag it again. Assumed in RCPC-4.
+- `rowFlags` in `app/static/index.html`: stays a top-level `function` declaration that every flag read goes through (`flagsOf`), and a test may replace `window.rowFlags` with one that returns plain strings, each read as a look flag with no field. Unreviewed: follow it, and flag it again. Assumed in RCPC-4.
