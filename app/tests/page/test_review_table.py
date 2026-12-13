@@ -301,7 +301,8 @@ def test_a_checkbox_waits_for_a_converted_amount_and_an_edit_never_unchecks(clai
     expect(box).to_be_checked()
     field(claim_page, "Amount", 1).fill("")
     expect(sgd(claim_page, 1)).to_have_text("–")
-    expect(box).to_be_checked()
+    expect(box).not_to_be_checked()   # RCP-4: shown unticked while "Amount missing" blocks the row
+    assert claim_page.evaluate("() => receipts[0].checked") is True   # the edit did not uncheck it
     expect(box).to_be_disabled()
     expect(claim_page.locator("#downloadLabel")).to_have_text("1 to check")
     expect(claim_page.locator("#downloadBtn")).to_be_disabled()

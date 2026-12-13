@@ -42,6 +42,8 @@
   .doc { display:block; width:48px; height:48px; line-height:48px; text-align:center; font-size:13px; border:1px solid var(--line); border-radius:4px; }
   tr.detail img { width:auto; height:auto; max-width:100%; }
   .empty { color:var(--muted); text-align:center; padding:28px 10px; }
+  p.flags { margin:4px 0 0; font-size:13px; }
+  p.flags[data-kind="look"] { color:var(--muted); }
 </style>
 </head>
 <body data-lists="loading">
@@ -126,6 +128,18 @@ const queue = [];      // files waiting, reading, read and waiting for the lists
 let joined = 0;              // receipts that joined since the queue was last empty
 let summaryCount = null;     // while the status shows the read summary: the receipts it counts
 let lastRemoval = null;      // { receipt, index }: the one removal Undo puts back
+let rowSerial = 0;           // gives each row's flag line its own id
+// A row that loses focus to a press waits for the release before it moves, so the click lands on what was pressed.
+let pointerDown = false;
+let renderOnPointerUp = false;
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+for (const name of ['pointerup', 'pointercancel']) {
+  document.addEventListener(name, () => {
+    pointerDown = false;
+    if (renderOnPointerUp) setTimeout(render);
+    renderOnPointerUp = false;
+  }, true);
+}
 
 // Chrome may restore form values on a reload; nothing in the header is kept between page loads.
 const HEADER_AT_LOAD = {
@@ -297,6 +311,8 @@ function toReceipt(data, file, sha256) {
     remarks: data.remarks || '',
     checked: false,
     touched: false,
+    needs: null,        // under "Needs a look"; set on the first render
+    confirmed: false,   // the user kept it as separate from a possible duplicate
   };
 }
 
@@ -319,17 +335,19 @@ function createRow(r) {
   const remarks = el('textarea', { rows: 3, value: r.remarks });
   const close = el('button', { type: 'button', textContent: 'Close' });
   const checkbox = el('input', { type: 'checkbox' });
+  const accept = el('button', { type: 'button', className: 'accept' });
   const remove = el('button', { type: 'button', title: 'Remove', textContent: '×' });
   country.value = r.country;
   category.value = r.category;
   // A date that is not YYYY-MM-DD, a country or category off the lists: the control shows empty, so the row holds empty.
   Object.assign(r, { date: date.value, country: country.value, category: category.value, amount: parseAmount(amount.value) });
-  r.controls = { photo, date, country, category, currency, amount, preview, checkbox, remove };
+  r.controls = { photo, date, country, category, currency, amount, preview, description, checkbox, accept, remove };
   r.checkCell = el('td', {}, checkbox, ' ', remove);
   r.no = el('td', { className: 'no' });
   r.sgd = el('td', { className: 'num sgd' });
+  r.flagLine = el('p', { className: 'flags', id: `flags-${++rowSerial}` });
   r.tr = el('tr', { className: 'receipt' }, r.no, el('td', {}, photo), el('td', {}, date), el('td', {}, country),
-    el('td', {}, category), el('td', {}, currency), el('td', { className: 'num' }, amount), r.sgd, r.checkCell);
+    el('td', {}, category, r.flagLine), el('td', {}, currency), el('td', { className: 'num' }, amount), r.sgd, r.checkCell);
   r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 },
     preview,
     el('a', { href: r.picture, target: '_blank', rel: 'noopener', textContent: 'Open full size' }),
@@ -374,7 +392,16 @@ function createRow(r) {
   description.addEventListener('input', () => edit('description', description.value));
   remarks.addEventListener('input', () => edit('remarks', remarks.value));
   checkbox.addEventListener('change', () => edit('checked', checkbox.checked));
+  accept.addEventListener('click', () => acceptRow(r));
   remove.addEventListener('click', () => removeReceipt(r));
+  // A row keeps its group while focus is inside it; it may move once focus leaves both of its rows.
+  const leave = (event) => {
+    if (r.tr.contains(event.relatedTarget) || r.detail.contains(event.relatedTarget)) return;
+    if (pointerDown) renderOnPointerUp = true;
+    else setTimeout(render);
+  };
+  r.tr.addEventListener('focusout', leave);
+  r.detail.addEventListener('focusout', leave);
   photo.addEventListener('click', () => {
     r.detail.hidden = !r.detail.hidden;
     photo.ariaExpanded = String(!r.detail.hidden);
@@ -388,6 +415,7 @@ function createRow(r) {
 
 const COLUMN_LABELS = [['date', 'Date'], ['country', 'Country of booking'], ['category', 'Category'],
   ['currency', 'Currency'], ['amount', 'Amount']];
+const MARKED_FIELDS = ['date', 'category', 'currency', 'amount', 'description'];   // a blocking flag marks these invalid
 
 function labelRow(r, n) {
   const name = receiptName(r);
@@ -434,17 +462,61 @@ function sgdState(r, month = claimMonth(receipts.map((x) => x.date))) {
   return { state: 'ok', value: (r.amount * source.rate) / sgd.rate };
 }
 
-// RCP-4 part A puts the flag rules here; a test may replace window.rowFlags.
-function rowFlags(receipt) {
-  return [];
+// The flag rules of RCP-4 part A, in the ticket's order. conversion = { state, code } of the row's In SGD.
+function receiptFlags(r, above, conversion) {
+  const flags = [];
+  const add = (kind, field, text, rate = false) => flags.push({ kind, field, text, rate, dup: null });
+  if (!/^\d{4}-\d{2}/.test(r.date || '')) add('block', 'date', 'Date missing');
+  if (!r.category) add('block', 'category', 'Pick a category');
+  if (!/^[A-Z]{3}$/.test(currencyCode(r.currency))) add('block', 'currency', 'Currency missing');
+  if (!(r.amount > 0)) add('block', 'amount', 'Amount missing');
+  if (!String(r.description ?? '').trim()) add('block', 'description', 'Description missing: open the photo');
+  if (conversion.state === 'error') add('block', 'currency', `No Bank Indonesia rate for ${conversion.code}`, true);
+  if (!r.country) add('look', null, 'Country not set');
+  return flags;
+}
+
+// Every flag is read through here; a test may replace window.rowFlags with one that returns plain strings.
+function rowFlags(r) {
+  const month = claimMonth(receipts.map((x) => x.date));
+  const { state } = sgdState(r, month);
+  const code = rates.get(r.currency + ':' + month)?.state === 'error' ? r.currency : 'SGD';
+  return receiptFlags(r, receipts.slice(0, receipts.indexOf(r)), { state, code });
+}
+
+function flagsOf(r) {
+  return rowFlags(r).map((f) => (typeof f === 'string' ? { kind: 'look', field: null, text: f, rate: false, dup: null } : f));
+}
+
+const blocks = (flags) => flags.some((f) => f.kind === 'block');
+
+// An unflagged row moves up on a blocking flag, or on any flag while nobody has checked or edited it.
+function movesUp(r, flags) {
+  return blocks(flags) || (flags.length > 0 && !r.checked && !r.touched);
+}
+
+function focusIn(r) {
+  return r.tr.contains(document.activeElement) || r.detail.contains(document.activeElement);
 }
 
 function isDone(r) {
-  return r.checked && sgdState(r).state === 'ok' && rowFlags(r).length === 0;
+  return r.checked && sgdState(r).state === 'ok' && !blocks(flagsOf(r));
 }
 
 function acceptable() {
-  return receipts.filter((r) => !r.checked && rowFlags(r).length === 0 && sgdState(r).state === 'ok');
+  return receipts.filter((r) => !r.needs && !r.checked && flagsOf(r).length === 0 && sgdState(r).state === 'ok');
+}
+
+function acceptRow(r) {
+  Object.assign(r, { checked: true, confirmed: true, needs: false });
+  render();
+  setStatus(`No. ${receipts.indexOf(r) + 1} accepted.`);
+  const waiting = receipts.filter((x) => x.needs);
+  const next = waiting.find((x) => receipts.indexOf(x) > receipts.indexOf(r)) || waiting[0];
+  if (!next) return ($('acceptAllBtn').hidden ? $('sheetTitle') : $('acceptAllBtn')).focus();
+  const marked = next.tr.querySelector('[aria-invalid="true"]')
+    || (!next.detail.hidden && next.detail.querySelector('[aria-invalid="true"]'));
+  (next.controls.accept.disabled ? marked || next.controls.photo : next.controls.accept).focus();
 }
 
 function downloadState() {
@@ -471,7 +543,7 @@ function setGroup(row, title, hint) {
 
 // Rewritten while it shows, so it follows rates that arrive after the last receipt joined.
 function showSummary(count) {
-  const text = readSummaryText(count, receipts.filter((r) => rowFlags(r).length).length, acceptable().length);
+  const text = readSummaryText(count, receipts.filter((r) => r.needs).length, acceptable().length);
   if ($('status').textContent !== text) setStatus(text);
   summaryCount = count;
 }
@@ -486,19 +558,38 @@ function sheetMetaText(month) {
 function render() {
   const month = claimMonth(receipts.map((r) => r.date));
   receipts.forEach((r, i) => labelRow(r, i + 1));
-  const flagged = receipts.filter((r) => rowFlags(r).length);
-  const unflagged = receipts.filter((r) => !flagged.includes(r));
-  for (const r of receipts) {
+  receipts.forEach((r, i) => {
+    const flags = flagsOf(r);
+    const blocked = blocks(flags);
+    if (r.needs === null) r.needs = flags.length > 0;
+    else if (!r.needs && !focusIn(r) && movesUp(r, flags)) r.needs = true;
     const { state, value } = sgdState(r, month);
     r.sgd.dataset.state = state;
     r.sgd.textContent = state === 'ok' ? formatSgd(value) : SGD_TEXT[state];
-    const { checkbox } = r.controls;
-    checkbox.checked = r.checked;
-    checkbox.disabled = state !== 'ok';
-    // A flagged row gets its own Accept in RCP-4 part A; until then it has no checkbox.
-    if (flagged.includes(r)) checkbox.remove();
-    else if (checkbox.parentNode !== r.checkCell) r.checkCell.prepend(checkbox);
-  }
+    r.flagLine.textContent = flags.map((f) => f.text).join(' · ');
+    r.flagLine.dataset.kind = blocked ? 'block' : 'look';
+    for (const key of MARKED_FIELDS) {
+      const control = r.controls[key];
+      if (flags.some((f) => f.kind === 'block' && f.field === key)) {
+        control.setAttribute('aria-invalid', 'true');
+        control.setAttribute('aria-describedby', r.flagLine.id);
+      } else {
+        control.removeAttribute('aria-invalid');
+        control.removeAttribute('aria-describedby');
+      }
+    }
+    const { checkbox, accept } = r.controls;
+    checkbox.checked = r.checked && !blocked;
+    checkbox.disabled = accept.disabled = blocked || state !== 'ok';
+    accept.textContent = 'Accept';
+    accept.ariaLabel = `${accept.textContent}, No. ${i + 1}`;
+    // Under "Needs a look" the Accept button takes the checkbox's place.
+    const [shown, gone] = r.needs ? [accept, checkbox] : [checkbox, accept];
+    gone.remove();
+    if (shown.parentNode !== r.checkCell) r.checkCell.prepend(shown);
+  });
+  const flagged = receipts.filter((r) => r.needs);
+  const unflagged = receipts.filter((r) => !r.needs);
   $('sheetMeta').textContent = sheetMetaText(month);
   const nodes = [];
   if (flagged.length) {
@@ -511,7 +602,9 @@ function render() {
     }
   }
   nodes.push(...unflagged.flatMap((r) => [r.tr, r.detail]));
+  const focused = document.activeElement;
   place($('rows'), nodes);
+  if (focused !== document.activeElement && focused?.isConnected) focused.focus({ preventScroll: true });
   const ready = acceptable().length;
   $('acceptAllBtn').hidden = !ready;
   $('acceptAllBtn').textContent = `Accept ${ready} unflagged`;
