@@ -1,6 +1,7 @@
 """Part B of RCP-4: the rate slip prints each receipt, the month's rates and the totals."""
 import re
 
+import pytest
 from playwright.sync_api import expect
 
 MYR_55 = {"vendor": "Kedai Satu", "date": "2026-10-05", "amount": 55.0, "currency": "MYR", "category": "Meal",
@@ -99,3 +100,68 @@ def test_the_slip_shows_its_loading_texts_while_a_rate_is_read(claim_page, add_s
     expect(claim_page.locator("#totalNote")).to_have_text("Waiting for 1 conversion.")
     held.release()
     expect(line.locator(".value")).to_have_text("3.94")
+
+
+INR_DETAIL = "Bank Indonesia Kurs Transaksi does not quote 'INR'; enter its rate manually."
+BAD = "rgb(179, 38, 30)"   # --bad
+
+
+def test_an_inr_receipt_prints_no_rate_and_is_left_out_of_the_total(claim_page, model, add_samples):
+    add_checked_claim(claim_page, model, add_samples)
+    model.reply = {**MYR_55, "vendor": "Chai Corner", "amount": 500.0, "currency": "INR", "country_of_booking": "India"}
+    add_samples(1)
+    line = claim_page.locator("#lines li").nth(2)
+    expect(line).to_have_attribute("data-state", "error")
+    expect(line.locator(".value")).to_have_text("no rate")
+    expect(line.locator(".value")).to_have_css("color", BAD)
+    expect(line.locator(".reason")).to_have_text("No Bank Indonesia rate. Remove it or convert by hand.")
+    expect(line.locator(".reason")).to_have_css("color", BAD)
+    expect(claim_page.locator("#rates > div dt")).to_have_text(["SGD Oct 2026", "IDR Oct 2026", "INR Oct 2026", "MYR Oct 2026"])
+    inr = claim_page.locator('#rates > div[data-code="INR"]')
+    expect(inr.locator(".main")).to_have_text(INR_DETAIL)
+    expect(inr.locator("button")).to_have_count(0)
+    expect(claim_page.locator("#totalNote")).to_have_text("Excludes 1 receipt without a Bank Indonesia rate.")
+    expect(claim_page.locator("#totalNote")).to_have_class("error")
+    expect(claim_page.locator("#total")).to_have_text("20.40")
+
+
+@pytest.mark.parametrize("answer, text", [
+    (lambda route: route.fulfill(status=502, json={
+        "detail": "Could not read Bank Indonesia's MYR rate for 2026-10: synthetic outage"}),
+     "Could not read Bank Indonesia's MYR rate for 2026-10: synthetic outage"),
+    (lambda route: route.abort(), "The app did not answer."),
+], ids=["502", "no-answer"])
+def test_a_failed_rate_offers_try_again_and_the_row_returns_once_the_rate_arrives(claim_page, add_samples, answer, text):
+    claim_page.route(re.compile(r"/api/rates\?currency=MYR&"), answer, times=1)
+    add_samples(1)
+    myr, flags = claim_page.locator('#rates > div[data-code="MYR"]'), claim_page.locator("tr.receipt p.flags")
+    expect(myr.locator(".main")).to_have_text(text)
+    expect(flags).to_have_text("No Bank Indonesia rate for MYR")
+    expect(claim_page.locator("#rows tr.group .title")).to_have_text(["Needs a look · 1"])
+    claim_page.get_by_role("button", name="Try again, MYR Oct 2026", exact=True).click()
+    expect(claim_page.locator("tr.receipt td.sgd")).to_have_text("3.94")
+    expect(flags).to_have_text("")
+    expect(claim_page.locator("#rows tr.group")).to_have_count(0)
+    expect(myr.locator(".main")).to_have_text("4,488.46 IDR")
+
+
+def test_a_failed_sgd_rate_flags_an_idr_receipt_with_sgd(claim_page, model, add_samples):
+    claim_page.route(re.compile(r"/api/rates\?currency=SGD&"), lambda route: route.abort(), times=1)
+    model.reply.update(vendor="Warung Dua", amount=44000, currency="IDR", country_of_booking="Indonesia")
+    add_samples(1)
+    expect(claim_page.locator("tr.receipt p.flags")).to_have_text("No Bank Indonesia rate for SGD")
+    claim_page.get_by_role("button", name="Try again, SGD Oct 2026", exact=True).click()
+    expect(claim_page.locator("tr.receipt td.sgd")).to_have_text("3.09")
+
+
+def test_a_row_that_moved_up_for_a_failed_rate_returns_only_once_the_rate_arrives(claim_page, add_samples, hold):
+    claim_page.route(re.compile(r"/api/rates\?currency=MYR&"), lambda route: route.abort(), times=1)
+    add_samples(1)
+    titles = claim_page.locator("#rows tr.group .title")
+    expect(titles).to_have_text(["Needs a look · 1"])
+    held = hold(re.compile(r"/api/rates\?currency=MYR&"))
+    claim_page.get_by_role("button", name="Try again, MYR Oct 2026", exact=True).click()
+    expect(claim_page.locator("tr.receipt td.sgd")).to_have_text("rate…")
+    expect(titles).to_have_text(["Needs a look · 1"])
+    held.release()
+    expect(claim_page.locator("#rows tr.group")).to_have_count(0)

@@ -51,6 +51,7 @@
   #lines img { width:48px; height:48px; object-fit:cover; border:1px solid var(--line); border-radius:4px; display:block; }
   #lines .item > span, #lines .amt > span, #rates .small { display:block; }
   #lines .amt { text-align:right; font-variant-numeric:tabular-nums; }
+  #lines li[data-state="error"] .value, #lines .reason, #rates [data-state="error"] .main, #totalNote.error { color:var(--bad); }
 </style>
 </head>
 <body data-lists="loading">
@@ -148,7 +149,8 @@ const DUP_TEXT = {
 let templateLists = { office_currency: OFFICE_CURRENCY };
 let headerChanged = false;
 const receipts = [];   // in claim order
-const rates = new Map();   // "<CODE>:<YYYY-MM>" -> { state: 'pending' | 'ok' | 'error', rate }
+const rates = new Map();   // "<CODE>:<YYYY-MM>" -> { state: 'pending' | 'ok' | 'error', rate, days, status, detail }
+const rateRows = new Map();   // code -> its slip row, rebuilt only when its text changes so focus on Try again survives
 const QUEUE_LABEL = { waiting: 'waiting', reading: 'reading…', read: 'reading…', failed: "couldn't read" };
 const SGD_TEXT = { incomplete: '–', pending: 'rate…', error: 'no rate' };
 const queue = [];      // files waiting, reading, read and waiting for the lists
@@ -345,6 +347,7 @@ function toReceipt(data, file, sha256) {
     checked: false,
     touched: false,
     needs: null,        // under "Needs a look"; set on the first render
+    rateOnly: false,    // moved up only for a failed rate, so it returns once the rate arrives
     confirmed: false,   // the user kept it as separate from a possible duplicate
   };
 }
@@ -387,7 +390,8 @@ function createRow(r) {
   r.line = el('li', {}, el('span', { className: 'no' }),
     r.isPdf ? el('span', { className: 'doc', ariaHidden: 'true', textContent: 'PDF' }) : el('img', { src: r.picture, alt: '' }),
     el('span', { className: 'item' }, el('span', { className: 'desc' }), el('span', { className: 'when' })),
-    el('span', { className: 'amt' }, el('span', { className: 'value' }), el('span', { className: 'orig' })));
+    el('span', { className: 'amt' }, el('span', { className: 'value' }), el('span', { className: 'orig' }),
+      el('span', { className: 'reason', textContent: 'No Bank Indonesia rate. Remove it or convert by hand.' })));
   r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 },
     r.dupBox,
     preview,
@@ -490,11 +494,22 @@ function rateEntry(code, month) {
     const entry = { state: 'pending', rate: null };
     rates.set(key, entry);
     const [year, mon] = month.split('-').map(Number);
-    getJson(`/api/rates?currency=${code}&year=${year}&month=${mon}`)
-      .then((data) => Object.assign(entry, { state: 'ok', rate: data.sell_rate_idr, days: data.days }), () => { entry.state = 'error'; })
-      .then(render);
+    fetch(`/api/rates?currency=${code}&year=${year}&month=${mon}`).then(async (response) => {
+      const data = await response.json().catch(() => ({}));
+      Object.assign(entry, response.ok ? { state: 'ok', rate: data.sell_rate_idr, days: data.days }
+        : { state: 'error', status: response.status, detail: detailText(data, response.statusText) });
+    }, () => Object.assign(entry, { state: 'error', status: 0, detail: 'The app did not answer.' })).then(render);
   }
   return rates.get(key);
+}
+
+function detailText(data, fallback) {
+  return typeof data.detail === 'string' && data.detail ? data.detail : fallback;
+}
+
+function retryRate(code, month) {
+  rates.delete(code + ':' + month);
+  render();
 }
 
 function sgdState(r, month = claimMonth(receipts.map((x) => x.date))) {
@@ -655,9 +670,12 @@ function render() {
   receipts.forEach((r, i) => {
     const flags = flagsOf(r);
     const blocked = blocks(flags);
-    if (r.needs === null) r.needs = flags.length > 0;
-    else if (!r.needs && !focusIn(r) && movesUp(r, flags)) r.needs = true;
     const { state, value } = sgdState(r, month);
+    if (r.needs === null) r.needs = flags.length > 0;
+    else if (!focusIn(r)) {   // a row never moves while focus is inside it
+      if (!r.needs && movesUp(r, flags)) Object.assign(r, { needs: true, rateOnly: !movesUp(r, flags.filter((f) => !f.rate)) });
+      else if (r.needs && r.rateOnly && !r.touched && !flags.length && state === 'ok') Object.assign(r, { needs: false, rateOnly: false });
+    }
     r.sgd.dataset.state = state;
     r.sgd.textContent = state === 'ok' ? formatSgd(value) : SGD_TEXT[state];
     r.flagLine.textContent = flags.map((f) => f.text).join(' · ');
@@ -751,6 +769,7 @@ function rateRowText(code, month, entry, sgd) {
     return { term, main: 'base currency', small: sgd.state === 'ok' ? `10,000 IDR = ${formatNumber(10000 / sgd.rate, 4)} SGD` : ' ', retry: false };
   }
   if (entry.state === 'pending') return { term, main: 'reading Bank Indonesia…', small: 'first lookup of a month: about 10 s', retry: false };
+  if (entry.state === 'error') return { term, main: entry.detail, small: '', retry: entry.status !== 422 };   // 422: not quoted
   const days = `max of ${entry.days} days`;
   const small = code === 'SGD' ? `per 1 SGD · ${days}`
     : sgd.state === 'ok' ? `${days} · 1 ${code} = ${formatNumber(entry.rate / sgd.rate, 4)} SGD` : days;
@@ -775,9 +794,19 @@ function totalNoteText({ n, error, incomplete, pending, open }) {
 function rateRow(code, month) {
   const entry = code === 'IDR' ? null : rateEntry(code, month);
   const text = rateRowText(code, month, entry, rateEntry('SGD', month));
-  const row = el('div', {}, el('dt', { textContent: text.term }),
-    el('dd', {}, el('span', { className: 'main', textContent: text.main }), el('span', { className: 'small', textContent: text.small })));
-  Object.assign(row.dataset, { code, state: entry ? entry.state : 'ok' });
+  const state = entry ? entry.state : 'ok';
+  const key = JSON.stringify([text, state]);
+  if (rateRows.get(code)?.key === key) return rateRows.get(code);
+  const small = el('span', { className: 'small', textContent: text.small });
+  if (text.retry) {
+    const retry = el('button', { type: 'button', textContent: 'Try again', ariaLabel: `Try again, ${text.term}` });
+    retry.addEventListener('click', () => retryRate(code, month));
+    small.append(retry);
+  }
+  const row = el('div', { key }, el('dt', { textContent: text.term }),
+    el('dd', {}, el('span', { className: 'main', textContent: text.main }), small));
+  Object.assign(row.dataset, { code, state });
+  rateRows.set(code, row);
   return row;
 }
 
@@ -797,6 +826,7 @@ function renderSlip(month) {
     part('when').textContent = slipWhen(r.date, r.category);
     part('value').textContent = state === 'ok' ? formatSgd(value) : SGD_TEXT[state];
     part('orig').textContent = amountText(r.currency, r.amount);
+    part('reason').hidden = state !== 'error';
     if (state === 'ok') total += value;
     else counts[state] += 1;
     if (!isDone(r)) counts.open += 1;
@@ -804,7 +834,7 @@ function renderSlip(month) {
   place($('lines'), receipts.map((r) => r.line));
   $('linesEmpty').hidden = receipts.length > 0;
   const codes = rateCodes(receipts.map((r) => r.currency), payout, month);
-  $('rates').replaceChildren(...codes.map((code) => rateRow(code, month)));
+  place($('rates'), codes.map((code) => rateRow(code, month)));
   $('ratesEmpty').hidden = codes.length > 0;
   $('total').textContent = formatSgd(total);
   $('sheetTotal').textContent = 'TOTAL SGD ' + formatSgd(total);

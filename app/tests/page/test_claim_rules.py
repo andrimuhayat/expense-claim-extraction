@@ -130,3 +130,18 @@ def test_the_total_note_takes_the_first_matching_situation(page):
     page.goto("/")
     assert page.evaluate("cs => cs.map(c => { const t = totalNoteText(c); return [t.text, t.error]; })",
                          [c for c, _ in cases]) == [e for _, e in cases]
+
+
+INR_DETAIL = "Bank Indonesia Kurs Transaksi does not quote 'INR'; enter its rate manually."
+
+
+def test_a_failed_rate_row_shows_the_server_detail_and_try_again_unless_unsupported(page):
+    cases = [(["INR", {"state": "error", "status": 422, "detail": INR_DETAIL}],
+              {"term": "INR Oct 2026", "main": INR_DETAIL, "small": "", "retry": False}),
+             (["MYR", {"state": "error", "status": 502, "detail": "X"}],
+              {"term": "MYR Oct 2026", "main": "X", "small": "", "retry": True}),
+             (["MYR", {"state": "error", "status": 0, "detail": "The app did not answer."}],
+              {"term": "MYR Oct 2026", "main": "The app did not answer.", "small": "", "retry": True})]
+    page.goto("/")
+    assert page.evaluate("([cs, sgd]) => cs.map(([c, e]) => rateRowText(c, '2026-10', e, sgd))",
+                         [[c for c, _ in cases], SGD_OK]) == [e for _, e in cases]
