@@ -44,6 +44,13 @@
   .empty { color:var(--muted); text-align:center; padding:28px 10px; }
   p.flags { margin:4px 0 0; font-size:13px; }
   p.flags[data-kind="look"] { color:var(--muted); }
+  #slip { margin-top:24px; }
+  #slipWho, #lines .when, #lines .orig, #rates .small, #slip .note { color:var(--muted); font-size:13px; }
+  #lines { padding:0; list-style:none; }
+  #lines li { display:grid; grid-template-columns:2em 48px 1fr auto; gap:12px; align-items:center; padding:8px 0; }
+  #lines img { width:48px; height:48px; object-fit:cover; border:1px solid var(--line); border-radius:4px; display:block; }
+  #lines .item > span, #lines .amt > span, #rates .small { display:block; }
+  #lines .amt { text-align:right; font-variant-numeric:tabular-nums; }
 </style>
 </head>
 <body data-lists="loading">
@@ -100,6 +107,7 @@
   </div>
   <section id="sheet" hidden>
     <h2 id="sheetTitle" tabindex="-1">Receipts</h2>
+    <p id="sheetTotal"></p>
     <p id="sheetMeta"></p>
     <button type="button" id="acceptAllBtn" hidden></button>
     <table aria-labelledby="sheetTitle">
@@ -109,6 +117,19 @@
       <tbody id="rows"></tbody>
     </table>
   </section>
+  <aside id="slip" aria-labelledby="slipMonth">
+    <h2 id="slipMonth">CLAIM</h2>
+    <p id="slipWho"></p>
+    <ol id="lines"></ol>
+    <p id="linesEmpty">No receipts yet. Each one prints here with its converted amount once it is read.</p>
+    <h3>BI KURS TRANSAKSI · SELL MAX</h3>
+    <dl id="rates"></dl>
+    <p id="ratesEmpty">Rates appear here once a receipt needs converting.</p>
+    <p class="note">Highest daily BI Sell rate in the claim month, for every receipt, cross-rated through IDR.</p>
+    <p><span id="totalCur">TOTAL SGD</span> <span id="total"></span></p>
+    <p id="payTotal" hidden><span id="payLabel"></span> <span id="payValue"></span></p>
+    <p id="totalNote"></p>
+  </aside>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -158,8 +179,13 @@ for (const [id, value] of Object.entries(HEADER_AT_LOAD)) $(id).value = value;
 $('office').addEventListener('change', () => {
   headerChanged = true;
   $('payout_currency').value = templateLists.office_currency[$('office').value];
+  render();
 });
-$('payout_currency').addEventListener('change', () => { headerChanged = true; });
+$('payout_currency').addEventListener('change', () => {
+  headerChanged = true;
+  render();
+});
+$('employee_name').addEventListener('input', () => render());
 $('chargeable').addEventListener('change', () => {
   $('otherWrap').hidden = $('chargeable').value !== templateLists.chargeable[1];
 });
@@ -283,6 +309,7 @@ async function loadLists() {
   $('projectList').append(...served.projects.map((name) => new Option(name)));
   if (!$('validated_by').value) $('validated_by').value = served.validated_by;
   document.body.dataset.lists = 'ready';
+  render();
 }
 
 const listsReady = loadLists();
@@ -357,6 +384,10 @@ function createRow(r) {
   r.dupBox.setAttribute('aria-labelledby', `dup-${serial}`);
   r.tr = el('tr', { className: 'receipt' }, r.no, el('td', {}, photo), el('td', {}, date), el('td', {}, country),
     el('td', {}, category, r.flagLine), el('td', {}, currency), el('td', { className: 'num' }, amount), r.sgd, r.checkCell);
+  r.line = el('li', {}, el('span', { className: 'no' }),
+    r.isPdf ? el('span', { className: 'doc', ariaHidden: 'true', textContent: 'PDF' }) : el('img', { src: r.picture, alt: '' }),
+    el('span', { className: 'item' }, el('span', { className: 'desc' }), el('span', { className: 'when' })),
+    el('span', { className: 'amt' }, el('span', { className: 'value' }), el('span', { className: 'orig' })));
   r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 },
     r.dupBox,
     preview,
@@ -460,7 +491,7 @@ function rateEntry(code, month) {
     rates.set(key, entry);
     const [year, mon] = month.split('-').map(Number);
     getJson(`/api/rates?currency=${code}&year=${year}&month=${mon}`)
-      .then((data) => Object.assign(entry, { state: 'ok', rate: data.sell_rate_idr }), () => { entry.state = 'error'; })
+      .then((data) => Object.assign(entry, { state: 'ok', rate: data.sell_rate_idr, days: data.days }), () => { entry.state = 'error'; })
       .then(render);
   }
   return rates.get(key);
@@ -689,6 +720,103 @@ function render() {
   place($('queue'), queue.map((entry) => entry.li));
   $('queue').hidden = queue.length === 0;
   if (summaryCount !== null) showSummary(summaryCount);
+  renderSlip(month);
+}
+
+function slipTitle(month) {
+  return month ? 'CLAIM · ' + monthLabel(month).toUpperCase() : 'CLAIM';
+}
+
+function slipWhoText(name, office) {
+  return `${name.trim().toUpperCase() || 'EMPLOYEE'} · ${office} OFFICE`;
+}
+
+function slipWhen(date, category) {
+  return `${date ? date.slice(8, 10) + '.' + date.slice(5, 7) : 'no date'} · ${category || 'no category'}`;
+}
+
+// The claim month's rate of SGD, of each receipt's currency and of the payout; SGD first, then A to Z.
+function rateCodes(currencies, payout, month) {
+  const codes = new Set();
+  for (const code of currencies.map(currencyCode)) {
+    if (month && /^[A-Z]{3}$/.test(code) && !(code === 'SGD' && payout === 'SGD')) codes.add('SGD').add(code).add(payout);
+  }
+  return [...codes].sort((a, b) => (b === 'SGD') - (a === 'SGD') || (a < b ? -1 : 1));
+}
+
+// entry is null for IDR, the base currency; sgd is the SGD entry of the month.
+function rateRowText(code, month, entry, sgd) {
+  const term = `${code} ${monthLabel(month)}`;
+  if (code === 'IDR') {
+    return { term, main: 'base currency', small: sgd.state === 'ok' ? `10,000 IDR = ${formatNumber(10000 / sgd.rate, 4)} SGD` : ' ', retry: false };
+  }
+  if (entry.state === 'pending') return { term, main: 'reading Bank Indonesia…', small: 'first lookup of a month: about 10 s', retry: false };
+  const days = `max of ${entry.days} days`;
+  const small = code === 'SGD' ? `per 1 SGD · ${days}`
+    : sgd.state === 'ok' ? `${days} · 1 ${code} = ${formatNumber(entry.rate / sgd.rate, 4)} SGD` : days;
+  return { term, main: `${formatNumber(entry.rate, 2)} IDR`, small, retry: false };
+}
+
+function payoutText(total, payout, sgd, pay) {
+  if (sgd.state === 'pending' || pay.state === 'pending') return 'rate…';
+  if (sgd.state !== 'ok' || pay.state !== 'ok') return 'no rate';
+  return formatNumber((total * sgd.rate) / pay.rate, WHOLE_CURRENCIES.includes(payout) ? 0 : 2);
+}
+
+function totalNoteText({ n, error, incomplete, pending, open }) {
+  const count = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
+  if (error) return { text: `Excludes ${count(error, 'receipt')} without a Bank Indonesia rate.`, error: true };
+  if (incomplete) return { text: `Excludes ${count(incomplete, 'receipt')} missing a date, currency or amount.`, error: true };
+  if (pending) return { text: `Waiting for ${count(pending, 'conversion')}.`, error: false };
+  if (!n) return { text: '', error: false };
+  return { text: `${count(n, 'receipt')} · ${open ? `${open} still to check` : 'all checked · ready to download'}`, error: false };
+}
+
+function rateRow(code, month) {
+  const entry = code === 'IDR' ? null : rateEntry(code, month);
+  const text = rateRowText(code, month, entry, rateEntry('SGD', month));
+  const row = el('div', {}, el('dt', { textContent: text.term }),
+    el('dd', {}, el('span', { className: 'main', textContent: text.main }), el('span', { className: 'small', textContent: text.small })));
+  Object.assign(row.dataset, { code, state: entry ? entry.state : 'ok' });
+  return row;
+}
+
+// The slip prints the claim: one line per receipt, the month's rates and the totals.
+function renderSlip(month) {
+  const payout = $('payout_currency').value;
+  $('slipMonth').textContent = slipTitle(month);
+  $('slipWho').textContent = slipWhoText($('employee_name').value, $('office').value);
+  const counts = { n: receipts.length, error: 0, incomplete: 0, pending: 0, open: 0 };
+  let total = 0;   // the sum of the unrounded amounts, as the claim file's Total cell sums them
+  receipts.forEach((r, i) => {
+    const { state, value } = sgdState(r, month);
+    const part = (name) => r.line.querySelector('.' + name);
+    r.line.dataset.state = state;
+    part('no').textContent = String(i + 1).padStart(2, '0');
+    part('desc').textContent = receiptName(r);
+    part('when').textContent = slipWhen(r.date, r.category);
+    part('value').textContent = state === 'ok' ? formatSgd(value) : SGD_TEXT[state];
+    part('orig').textContent = amountText(r.currency, r.amount);
+    if (state === 'ok') total += value;
+    else counts[state] += 1;
+    if (!isDone(r)) counts.open += 1;
+  });
+  place($('lines'), receipts.map((r) => r.line));
+  $('linesEmpty').hidden = receipts.length > 0;
+  const codes = rateCodes(receipts.map((r) => r.currency), payout, month);
+  $('rates').replaceChildren(...codes.map((code) => rateRow(code, month)));
+  $('ratesEmpty').hidden = codes.length > 0;
+  $('total').textContent = formatSgd(total);
+  $('sheetTotal').textContent = 'TOTAL SGD ' + formatSgd(total);
+  $('payTotal').hidden = payout === 'SGD' || !receipts.length || !month;
+  if (!$('payTotal').hidden) {
+    $('payLabel').textContent = `REIMBURSED IN ${payout}`;
+    $('payValue').textContent = payoutText(total, payout, rateEntry('SGD', month),
+      payout === 'IDR' ? { state: 'ok', rate: 1 } : rateEntry(payout, month));
+  }
+  const note = totalNoteText(counts);
+  $('totalNote').textContent = note.text;
+  $('totalNote').className = note.error ? 'error' : '';
 }
 
 // The queue's events are the only writers of the reading and summary status.
@@ -827,6 +955,8 @@ fetch('/api/health').then((r) => r.json()).then((h) => {
   pill.textContent = 'App not reachable';
   pill.className = 'pill bad';
 });
+
+render();
 </script>
 </body>
 </html>
