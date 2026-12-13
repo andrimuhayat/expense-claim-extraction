@@ -44,6 +44,8 @@
   .empty { color:var(--muted); text-align:center; padding:28px 10px; }
   p.flags { margin:4px 0 0; font-size:13px; }
   p.flags[data-kind="look"] { color:var(--muted); }
+  .sheet-head { display:flex; align-items:baseline; gap:16px; }
+  #sheetTotal { margin:0; }
   #slip { margin-top:24px; }
   #slipWho, #lines .when, #lines .orig, #rates .small, #slip .note { color:var(--muted); font-size:13px; }
   #lines { padding:0; list-style:none; }
@@ -107,8 +109,10 @@
     <p>Add every receipt for the claim at once. Each one lands in a table with its date, country, category and amount. Rows that need you sit at the top; the rest take one click to accept.</p>
   </div>
   <section id="sheet" hidden>
-    <h2 id="sheetTitle" tabindex="-1">Receipts</h2>
-    <p id="sheetTotal"></p>
+    <div class="sheet-head">
+      <h2 id="sheetTitle" tabindex="-1">Receipts</h2>
+      <p id="sheetTotal"></p>
+    </div>
     <p id="sheetMeta"></p>
     <button type="button" id="acceptAllBtn" hidden></button>
     <table aria-labelledby="sheetTitle">
