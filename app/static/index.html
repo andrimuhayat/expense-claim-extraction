@@ -118,6 +118,12 @@ const OFFICE_CURRENCY = { ID: 'IDR', MY: 'MYR', SG: 'SGD' };
 const LISTS_ERROR = "Couldn't load the template lists. Is the app server still running?";
 const WHOLE_CURRENCIES = ['IDR', 'JPY', 'KRW', 'VND'];
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DUP_FLAG = { file: 'Same photo', near: 'Same date and amount' };
+const DUP_HEADING = { file: 'Same photo as', near: 'Looks like' };
+const DUP_TEXT = {
+  file: 'This exact file is already on the claim. Remove it unless you meant to claim it twice.',
+  near: 'Same date, currency and amount as a receipt already on the claim. Compare the photos and decide.',
+};
 let templateLists = { office_currency: OFFICE_CURRENCY };
 let headerChanged = false;
 const receipts = [];   // in claim order
@@ -345,10 +351,14 @@ function createRow(r) {
   r.checkCell = el('td', {}, checkbox, ' ', remove);
   r.no = el('td', { className: 'no' });
   r.sgd = el('td', { className: 'num sgd' });
-  r.flagLine = el('p', { className: 'flags', id: `flags-${++rowSerial}` });
+  const serial = ++rowSerial;
+  r.flagLine = el('p', { className: 'flags', id: `flags-${serial}` });
+  r.dupBox = el('section', { className: 'dup', hidden: true });
+  r.dupBox.setAttribute('aria-labelledby', `dup-${serial}`);
   r.tr = el('tr', { className: 'receipt' }, r.no, el('td', {}, photo), el('td', {}, date), el('td', {}, country),
     el('td', {}, category, r.flagLine), el('td', {}, currency), el('td', { className: 'num' }, amount), r.sgd, r.checkCell);
   r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 },
+    r.dupBox,
     preview,
     el('a', { href: r.picture, target: '_blank', rel: 'noopener', textContent: 'Open full size' }),
     el('label', { className: 'field' }, 'Claim description', description),
@@ -391,7 +401,10 @@ function createRow(r) {
   });
   description.addEventListener('input', () => edit('description', description.value));
   remarks.addEventListener('input', () => edit('remarks', remarks.value));
-  checkbox.addEventListener('change', () => edit('checked', checkbox.checked));
+  checkbox.addEventListener('change', () => {
+    if (checkbox.checked) r.confirmed = true;   // ticking a row settles its possible duplicate
+    edit('checked', checkbox.checked);
+  });
   accept.addEventListener('click', () => acceptRow(r));
   remove.addEventListener('click', () => removeReceipt(r));
   // A row keeps its group while focus is inside it; it may move once focus leaves both of its rows.
@@ -421,7 +434,7 @@ function labelRow(r, n) {
   const name = receiptName(r);
   r.no.textContent = String(n).padStart(2, '0');
   r.controls.photo.ariaLabel = `Photo and remarks, No. ${n}, ${name}`;
-  for (const img of [...r.tr.querySelectorAll('img'), ...r.detail.querySelectorAll('img')]) img.alt = `Receipt photo: ${name}`;
+  for (const img of [r.tr.querySelector('img'), r.controls.preview]) if (img?.tagName === 'IMG') img.alt = `Receipt photo: ${name}`;
   if (r.isPdf) r.controls.preview.ariaLabel = `Receipt ${name}`;
   for (const [key, column] of COLUMN_LABELS) r.controls[key].ariaLabel = `${column}, No. ${n}`;
   r.controls.checkbox.ariaLabel = `Checked, No. ${n}, ${name}`;
@@ -473,7 +486,57 @@ function receiptFlags(r, above, conversion) {
   if (!String(r.description ?? '').trim()) add('block', 'description', 'Description missing: open the photo');
   if (conversion.state === 'error') add('block', 'currency', `No Bank Indonesia rate for ${conversion.code}`, true);
   if (!r.country) add('look', null, 'Country not set');
+  const dup = r.confirmed ? null : duplicateOf(r, above);
+  if (dup) flags.push({ kind: 'look', field: null, text: `${DUP_FLAG[dup.type]} as No. ${dup.no}`, rate: false, dup });
   return flags;
+}
+
+// The first row above with the same file, else the first with the same date, currency and amount.
+function duplicateOf(r, above) {
+  const file = above.findIndex((x) => x.sha256 && x.sha256 === r.sha256);
+  if (file >= 0) return { type: 'file', no: file + 1 };
+  const near = above.findIndex((x) => r.date && x.date === r.date && currencyCode(x.currency) === currencyCode(r.currency)
+    && typeof x.amount === 'number' && typeof r.amount === 'number' && Math.abs(x.amount - r.amount) <= 0.005);
+  return near >= 0 ? { type: 'near', no: near + 1 } : null;
+}
+
+function amountText(currency, amount) {
+  const code = currencyCode(currency);
+  const digits = WHOLE_CURRENCIES.includes(code) ? 0 : 2;
+  return `${/^[A-Z]{3}$/.test(code) ? code : '???'} ${amount == null ? '–' : formatNumber(amount, digits)}`;
+}
+
+function formatNumber(value, digits) {
+  return value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+// Rebuilt only when what it shows changes, so focus on its buttons survives other renders.
+function renderDupBox(r, dup) {
+  const other = dup && receipts[dup.no - 1];
+  const name = other && receiptName(other);
+  const line = other ? `No. ${dup.no} · ${name} · ${other.date || 'no date'} · ${amountText(other.currency, other.amount)}` : '';
+  const key = other ? `${dup.type}|${line}|${other.picture}` : '';
+  if (r.dupBox.dataset.key === key) return;
+  r.dupBox.dataset.key = key;
+  r.dupBox.hidden = !other;
+  if (!other) return r.dupBox.replaceChildren();
+  const removeIt = el('button', { type: 'button', textContent: 'Duplicate, remove this one' });
+  const keep = el('button', { type: 'button', textContent: 'Not a duplicate, keep both' });
+  removeIt.addEventListener('click', () => removeReceipt(r));
+  keep.addEventListener('click', () => confirmSeparate(r));
+  r.dupBox.replaceChildren(
+    el('h3', { id: r.dupBox.getAttribute('aria-labelledby'), textContent: `${DUP_HEADING[dup.type]} No. ${dup.no}` }),
+    el('p', { textContent: DUP_TEXT[dup.type] }),
+    other.isPdf ? el('span', { className: 'doc', ariaHidden: 'true', textContent: 'PDF' })
+      : el('img', { src: other.picture, alt: `Receipt photo: ${name}` }),
+    el('p', { textContent: line }), removeIt, ' ', keep);
+}
+
+function confirmSeparate(r) {
+  r.confirmed = true;
+  render();
+  setStatus(`Kept No. ${receipts.indexOf(r) + 1} as a separate receipt.`);
+  r.controls.description.focus();
 }
 
 // Every flag is read through here; a test may replace window.rowFlags with one that returns plain strings.
@@ -500,7 +563,7 @@ function focusIn(r) {
 }
 
 function isDone(r) {
-  return r.checked && sgdState(r).state === 'ok' && !blocks(flagsOf(r));
+  return r.checked && sgdState(r).state === 'ok' && !flagsOf(r).some((f) => f.kind === 'block' || f.dup);
 }
 
 function acceptable() {
@@ -578,10 +641,12 @@ function render() {
         control.removeAttribute('aria-describedby');
       }
     }
+    const dup = flags.find((f) => f.dup)?.dup;
+    renderDupBox(r, dup);
     const { checkbox, accept } = r.controls;
-    checkbox.checked = r.checked && !blocked;
+    checkbox.checked = r.checked && !blocked && !dup;
     checkbox.disabled = accept.disabled = blocked || state !== 'ok';
-    accept.textContent = 'Accept';
+    accept.textContent = dup && flags.length === 1 ? 'Keep both' : 'Accept';
     accept.ariaLabel = `${accept.textContent}, No. ${i + 1}`;
     // Under "Needs a look" the Accept button takes the checkbox's place.
     const [shown, gone] = r.needs ? [accept, checkbox] : [checkbox, accept];

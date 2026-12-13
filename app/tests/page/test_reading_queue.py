@@ -29,7 +29,7 @@ def test_three_sample_images_join_as_rows_01_to_03_with_the_model_values(claim_p
     expect(claim_page.locator("#empty p")).to_have_text(EMPTY_TEXT)
     expect(claim_page.locator("#sheet")).to_be_hidden()
     claim_page.set_input_files("#fileInput", FIRST_THREE)
-    expect(claim_page.locator("tr.receipt td.no")).to_have_text(["01", "02", "03"])
+    expect(claim_page.locator("tr.receipt td.no")).to_have_text(["02", "03", "01"])   # RCP-4: 02 and 03 are near matches of 01
     for no in (1, 2, 3):
         expect(field(claim_page, "Date", no)).to_have_value("2026-10-05")
         expect(field(claim_page, "Country of booking", no)).to_have_value("Malaysia")
