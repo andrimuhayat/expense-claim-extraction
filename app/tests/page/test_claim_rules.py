@@ -145,3 +145,11 @@ def test_a_failed_rate_row_shows_the_server_detail_and_try_again_unless_unsuppor
     page.goto("/")
     assert page.evaluate("([cs, sgd]) => cs.map(([c, e]) => rateRowText(c, '2026-10', e, sgd))",
                          [[c for c, _ in cases], SGD_OK]) == [e for _, e in cases]
+
+
+def test_the_file_name_comes_from_content_disposition(page):
+    cases = [('attachment; filename="Alex-Tan-2026-10-2receipts.xlsx"', "Alex-Tan-2026-10-2receipts.xlsx"),
+             ("attachment; filename*=utf-8''Zo%C3%AB-Tan-2026-10-1receipts.xlsx", "Zoë-Tan-2026-10-1receipts.xlsx"),
+             ("attachment", "claim.xlsx"), ("", "claim.xlsx"), (None, "claim.xlsx")]
+    page.goto("/")
+    assert page.evaluate("cs => cs.map(c => fileNameFrom(c))", [c for c, _ in cases]) == [e for _, e in cases]

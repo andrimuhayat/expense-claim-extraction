@@ -158,6 +158,7 @@ let joined = 0;              // receipts that joined since the queue was last em
 let summaryCount = null;     // while the status shows the read summary: the receipts it counts
 let lastRemoval = null;      // { receipt, index }: the one removal Undo puts back
 let rowSerial = 0;           // gives each row's flag line its own id
+let building = false;        // while POST /api/claims builds the claim file
 // A row that loses focus to a press waits for the release before it moves, so the click lands on what was pressed.
 let pointerDown = false;
 let renderOnPointerUp = false;
@@ -187,7 +188,10 @@ $('payout_currency').addEventListener('change', () => {
   headerChanged = true;
   render();
 });
-$('employee_name').addEventListener('input', () => render());
+$('employee_name').addEventListener('input', () => {
+  $('employee_name').removeAttribute('aria-invalid');
+  render();
+});
 $('chargeable').addEventListener('change', () => {
   $('otherWrap').hidden = $('chargeable').value !== templateLists.chargeable[1];
 });
@@ -629,6 +633,7 @@ function acceptRow(r) {
 }
 
 function downloadState() {
+  if (building) return { disabled: true, label: 'Building claim…' };
   const n = receipts.length;
   if (!n && !queue.length) return { disabled: true, label: 'Download claim' };
   if (queue.some((entry) => entry.state !== 'failed')) return { disabled: true, label: 'Reading receipts…' };
@@ -943,6 +948,72 @@ function undoRemove() {
   receipt.controls.remove.focus();
 }
 
+function fileNameFrom(disposition) {
+  const encoded = /filename\*=utf-8''([^;]+)/i.exec(disposition || '');
+  if (encoded) return decodeURIComponent(encoded[1]);
+  return /filename="([^"]+)"/.exec(disposition || '')?.[1] || 'claim.xlsx';
+}
+
+// The request body of POST /api/claims: the header, and every row in claim order with the header's shared fields.
+function claimBody(month) {
+  const text = (value) => String(value ?? '').trim();
+  const orNull = (value) => text(value) || null;
+  const header = (id) => orNull($(id).value);
+  const shared = {
+    client: header('client'), project: header('project'), project_code: header('project_code'), chargeable: header('chargeable'),
+    chargeable_other_entity: $('chargeable').value === templateLists.chargeable[1] ? header('chargeable_other_entity') : null,
+  };
+  return {
+    employee_name: text($('employee_name').value), office: $('office').value, claim_month: month, target_currency: 'SGD',
+    payout_currency: $('payout_currency').value, validated_by: text($('validated_by').value),
+    business_director: header('business_director'), director: header('director'),
+    items: receipts.map((r) => ({
+      receipt_id: r.receiptId, receipt_date: r.date, description: text(r.description), country_of_booking: r.country || null,
+      actual_currency: currencyCode(r.currency), amount_actual: r.amount, category: r.category, remarks: orNull(r.remarks),
+      ...shared,
+    })),
+  };
+}
+
+async function downloadClaim() {
+  const name = $('employee_name');
+  if (!name.value.trim()) {
+    name.setAttribute('aria-invalid', 'true');
+    name.focus();
+    return setStatus('Add your name in the header before downloading.', { error: true });
+  }
+  const month = claimMonth(receipts.map((r) => r.date));
+  if (!month) return setStatus('Add the receipt dates first: the claim month comes from them.', { error: true });
+  building = true;
+  $('downloadBtn').setAttribute('aria-busy', 'true');
+  render();
+  const n = receipts.length;
+  setStatus(`Building the claim file for ${n} receipt${n === 1 ? '' : 's'}…`, { progress: true });
+  let file = '', reason = null;
+  try {
+    const response = await fetch('/api/claims', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(claimBody(month)) });
+    if (response.ok) {
+      file = fileNameFrom(response.headers.get('Content-Disposition'));
+      const url = URL.createObjectURL(await response.blob());
+      const link = el('a', { href: url, download: file });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 40000);
+    } else {
+      reason = detailText(await response.json().catch(() => ({})), response.statusText);
+    }
+  } catch {
+    reason = 'The app did not answer.';
+  }
+  building = false;
+  $('downloadBtn').removeAttribute('aria-busy');
+  render();
+  if (reason === null) setStatus(`Downloaded ${file}. The claim stays here if you need to change something and download again.`);
+  else setStatus(`Couldn't build the claim file: ${reason}`, { error: true });
+}
+
 // Receipts in the table plus files in the queue never exceed MAX_ROWS.
 function addFiles(files) {
   const room = Math.max(0, MAX_ROWS - receipts.length - queue.length);
@@ -966,6 +1037,8 @@ fileInput.addEventListener('change', () => {
   drop.classList.remove('over');
 }));
 drop.addEventListener('drop', (event) => addFiles([...event.dataTransfer.files]));
+
+$('downloadBtn').addEventListener('click', downloadClaim);
 
 $('acceptAllBtn').addEventListener('click', () => {
   const accepted = acceptable();
