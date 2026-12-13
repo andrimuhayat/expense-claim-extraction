@@ -6,6 +6,8 @@ from pathlib import Path
 import pypdfium2
 from playwright.sync_api import expect
 
+import vision
+
 SAMPLES = sorted((Path(__file__).resolve().parents[3] / "samples").glob("receipt-0*"))
 SAMPLE_01 = SAMPLES[0]
 META_TAIL = ", from most of the receipts: the form's Month and the Bank Indonesia rates for every amount."
@@ -64,8 +66,10 @@ def test_three_myr_receipts_show_3_94_and_the_claim_month_line(claim_page, add_s
     expect(claim_page.locator("#sheetMeta")).to_have_text("3 receipts dated Oct 2026. Claim month Oct 2026" + META_TAIL)
 
 
-def test_typed_amounts_and_currencies_convert_and_no_date_gives_a_dash(claim_page, add_samples):
-    add_samples(3)
+def test_typed_amounts_and_currencies_convert_and_no_date_gives_a_dash(claim_page, model, add_samples):
+    for day in ("05", "06", "07"):   # RCP-4: distinct dates, so no row is a near-match duplicate
+        model.reply["date"] = f"2026-10-{day}"
+        add_samples(1)
     amount = field(claim_page, "Amount", 1)
     amount.fill("")
     amount.press_sequentially("1.250,00")
@@ -132,9 +136,11 @@ def test_an_unquoted_currency_shows_no_rate(claim_page, add_samples):
     expect(sgd(claim_page, 1)).to_have_attribute("data-state", "error")
 
 
-def test_each_currency_and_month_is_requested_once(claim_page, add_samples, app_url):
+def test_each_currency_and_month_is_requested_once(claim_page, model, add_samples, app_url):
     urls = rate_requests(claim_page)
-    add_samples(3)
+    for day in ("05", "06", "07"):   # RCP-4: distinct dates, so no row is a near-match duplicate
+        model.reply["date"] = f"2026-10-{day}"
+        add_samples(1)
     expect(claim_page.locator("tr.receipt td.sgd")).to_have_text(["3.94"] * 3)
     assert sorted(urls) == [f"{app_url}/api/rates?currency=MYR&year=2026&month=10",
                             f"{app_url}/api/rates?currency=SGD&year=2026&month=10"]
@@ -148,6 +154,7 @@ def test_each_currency_and_month_is_requested_once(claim_page, add_samples, app_
 def test_an_sgd_receipt_shows_its_own_amount_without_a_rate_request(claim_page, model, add_samples):
     urls = rate_requests(claim_page)
     model.reply["currency"] = "SGD"
+    claim_page.locator("#office").select_option("SG")   # RCP-4: reimbursed in SGD, so the slip needs no rate
     add_samples(1)
     expect(sgd(claim_page, 1)).to_have_text("12.50")
     expect(claim_page.locator("#sheetMeta")).to_have_text("1 receipt dated Oct 2026. Claim month Oct 2026" + META_TAIL)
@@ -179,8 +186,10 @@ def test_category_change_replaces_a_default_description_and_keeps_a_typed_one(cl
     expect(description).to_have_value("Transport")
 
 
-def test_the_photo_opens_a_detail_row_and_close_returns_focus_to_it(claim_page, add_samples):
-    add_samples(2)
+def test_the_photo_opens_a_detail_row_and_close_returns_focus_to_it(claim_page, model, add_samples):
+    for day in ("05", "06"):   # RCP-4: distinct dates, so no row is a near-match duplicate
+        model.reply["date"] = f"2026-10-{day}"
+        add_samples(1)
     first, row = photo(claim_page, 1), detail(claim_page, 1)
     expect(row).to_be_hidden()
     first.click()
@@ -227,7 +236,14 @@ def test_a_pdf_named_file_the_server_did_not_render_previews_as_a_document(claim
     expect(detail(claim_page, 1).locator('object[type="application/pdf"]')).to_have_attribute("aria-label", "Receipt Shop")
 
 
-def test_accept_checks_every_converted_row_and_enables_download(claim_page, model):
+def test_accept_checks_every_converted_row_and_enables_download(claim_page, model, monkeypatch):
+    days, read = iter(["2026-10-05", "2026-10-06", "2026-10-07"]), vision.extract_receipt_images
+
+    def read_dated(images, timeout=60):   # RCP-4: one date per file, so no row is a near-match duplicate
+        model.reply["date"] = next(days)
+        return read(images, timeout)
+
+    monkeypatch.setattr(vision, "extract_receipt_images", read_dated)
     claim_page.set_input_files("#fileInput", SAMPLES[:3])
     expect(claim_page.locator("tr.receipt td.sgd")).to_have_text(["3.94"] * 3)
     accept, download = claim_page.locator("#acceptAllBtn"), claim_page.locator("#downloadBtn")
@@ -285,7 +301,8 @@ def test_a_checkbox_waits_for_a_converted_amount_and_an_edit_never_unchecks(clai
     expect(box).to_be_checked()
     field(claim_page, "Amount", 1).fill("")
     expect(sgd(claim_page, 1)).to_have_text("–")
-    expect(box).to_be_checked()
+    expect(box).not_to_be_checked()   # RCP-4: shown unticked while "Amount missing" blocks the row
+    assert claim_page.evaluate("() => receipts[0].checked") is True   # the edit did not uncheck it
     expect(box).to_be_disabled()
     expect(claim_page.locator("#downloadLabel")).to_have_text("1 to check")
     expect(claim_page.locator("#downloadBtn")).to_be_disabled()
@@ -306,8 +323,10 @@ def test_download_label_follows_the_first_matching_situation(claim_page, model, 
     expect(download).to_be_enabled()
 
 
-def test_removing_row_2_of_3_renumbers_and_undo_restores_it(claim_page, add_samples):
-    add_samples(3)
+def test_removing_row_2_of_3_renumbers_and_undo_restores_it(claim_page, model, add_samples):
+    for day in ("05", "06", "07"):   # RCP-4: distinct dates, so no row is a near-match duplicate
+        model.reply["date"] = f"2026-10-{day}"
+        add_samples(1)
     amount = field(claim_page, "Amount", 2)
     amount.fill("20")
     amount.blur()
@@ -344,8 +363,10 @@ def test_removing_the_only_row_shows_the_empty_state_and_focuses_the_file_input(
     expect(claim_page.locator("#downloadLabel")).to_have_text("Download claim")
 
 
-def test_a_removed_row_takes_its_open_detail_row_and_undo_brings_both_back(claim_page, add_samples):
-    add_samples(2)
+def test_a_removed_row_takes_its_open_detail_row_and_undo_brings_both_back(claim_page, model, add_samples):
+    for day in ("05", "06"):   # RCP-4: distinct dates, so no row is a near-match duplicate
+        model.reply["date"] = f"2026-10-{day}"
+        add_samples(1)
     photo(claim_page, 2).click()
     expect(detail(claim_page, 2)).to_be_visible()
     remove_button(claim_page, 2).click()
