@@ -10,7 +10,6 @@
     --brand:#0E1737; --ink:#0E1737; --ink-hover:#1B2550; --accent:#FF6436; --surface:#FFFFFF; --canvas:#F4F5F8;
     --subtle:#EEF0F5; --line:#E2E5EC; --line-strong:#8B92A8; --muted:#5A6178; --on-brand:#FFFFFF; --on-brand-muted:#AEB4C8;
     --danger:#B42318; --danger-on-brand:#FCA5A5; --warning:#B54708; --success:#6CE9A6;
-    --bad:#b3261e;
     --ease:cubic-bezier(.16, 1, .3, 1); --bar-h:0px;
     color-scheme:light; accent-color:var(--ink); caret-color:var(--ink); scrollbar-color:var(--line-strong) transparent;
   }
@@ -20,6 +19,10 @@
   #slip ::selection { background:rgb(255 255 255 / .24); color:var(--on-brand); }
   body { margin:0; font:15px/1.5 Geist, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--canvas); }
   input, select, textarea, button { font:inherit; }
+  button { cursor:pointer; }
+  :focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+  header :focus-visible, #slip :focus-visible { outline-color:var(--accent); }
+  main ::placeholder { color:var(--muted); }
   html { scroll-padding-top:calc(var(--bar-h) + 40px); }
   header { background:var(--brand); color:var(--on-brand); }
   header[data-sticky="true"] { position:sticky; top:0; z-index:3; }
@@ -36,8 +39,37 @@
   header select { appearance:none; padding-right:34px; background:rgb(255 255 255 / .08) no-repeat right 10px center / 16px
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); }
   header option { color:var(--ink); background:var(--surface); }
-  #claimSummary { color:var(--muted); font-size:13px; }
-  #claimPanel { margin:0; }
+  header #project_code { font-variant-numeric:tabular-nums; }
+  header [aria-invalid="true"] { border-color:var(--danger-on-brand); }
+  #claimPanel, #empty, #sheet { background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 1px 2px rgb(14 23 55 / .05); }
+  #claimPanel > summary { display:flex; align-items:center; gap:12px; padding:14px 20px; list-style:none; cursor:pointer; font-size:15px; font-weight:600; }
+  #claimPanel > summary::-webkit-details-marker { display:none; }
+  #claimPanel > summary::after { content:""; flex:none; width:16px; height:16px; margin-left:auto; transition:transform .15s;
+    background:no-repeat center / 16px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230E1737' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); }
+  #claimPanel[open] > summary::after { transform:rotate(180deg); }
+  #claimSummary { color:var(--muted); font-size:13px; font-weight:400; }
+  .claim-fields { padding:4px 20px 20px; }
+  main .field { gap:6px; font-size:12px; font-weight:500; color:var(--muted); }
+  main .field :where(input, textarea) { height:40px; padding:0 12px; border:1px solid var(--line-strong); border-radius:8px;
+    background:var(--surface); color:var(--ink); font-size:15px; font-weight:400; transition:border-color .15s, outline-color .15s; }
+  main .field textarea { height:auto; padding:8px 12px; resize:vertical; }
+  main .field :where(input:focus, textarea:focus) { border-color:var(--ink); }
+  #acceptAllBtn, .accept, .dup button, .detail-fields > button, #queue button, .drop .choose {
+    display:inline-flex; align-items:center; justify-content:center; gap:8px; height:40px; padding:0 16px; border:1px solid transparent;
+    border-radius:8px; font-size:14px; font-weight:500; line-height:1; white-space:nowrap;
+    transition:background-color .15s, border-color .15s, color .15s, outline-color .15s; }
+  #acceptAllBtn, .accept, .dup button:first-of-type, .drop .choose { background:var(--ink); color:var(--on-brand); }
+  #acceptAllBtn:hover, .accept:hover:enabled, .dup button:first-of-type:hover, .drop:hover .choose { background:var(--ink-hover); }
+  .accept { height:32px; padding:0 10px; font-size:13px; vertical-align:middle; }
+  .accept:disabled { opacity:.45; cursor:default; }
+  .dup button:last-of-type, .detail-fields > button, #queue button, tr.receipt .remove {
+    background:var(--surface); border:1px solid var(--line-strong); color:var(--ink); }
+  .dup button:last-of-type:hover, .detail-fields > button:hover, #queue button:hover, tr.receipt .remove:hover { background:var(--subtle); }
+  #queue button { height:32px; padding:0 12px; }
+  tr.receipt .remove { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border-radius:8px;
+    vertical-align:middle; transition:background-color .15s, border-color .15s, outline-color .15s; }
+  tr.receipt input[type="checkbox"] { width:18px; height:18px; margin:0 4px; vertical-align:middle; }
+  #status button, .well a { padding:0; border:0; background:none; color:var(--ink); text-decoration:underline; }
   h1 { font:500 22px/1.2 "EB Garamond", Georgia, "Times New Roman", serif; margin:0; }
   .pill { display:block; min-width:0; height:26px; padding:0 10px; border-radius:999px; background:rgb(255 255 255 / .08);
     color:var(--on-brand); font-size:12px; font-weight:500; line-height:26px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -52,34 +84,67 @@
   #downloadBtn[aria-busy="true"] { cursor:progress; }
   main { display:grid; grid-template-columns:minmax(0, 1fr) clamp(320px, 26vw, 380px); gap:28px; max-width:1600px; margin:0 auto;
     padding:28px 32px 56px; }
-  .work { min-width:0; display:flex; flex-direction:column; gap:16px; }
+  .work { min-width:0; display:flex; flex-direction:column; gap:12px; }
   #files { display:flex; flex-direction:column; gap:12px; }
   #slip { align-self:start; }
-  .drop { display:block; border:2px dashed var(--line); border-radius:8px; padding:28px; text-align:center; background:var(--surface); cursor:pointer; }
-  .drop.over, .drop:focus-within { border-color:var(--ink); }
+  .drop { display:flex; align-items:center; gap:16px; min-height:76px; padding:14px 22px; border:1.5px dashed var(--line-strong);
+    border-radius:12px; background:var(--surface); cursor:pointer; transition:background-color .15s, border-color .15s; }
+  .drop:hover, .drop.over { border-color:var(--ink); background:var(--subtle); }
+  .drop:focus-within { outline:2px solid var(--ink); outline-offset:2px; }
   .drop input { position:absolute; opacity:0; width:1px; height:1px; }
-  .drop strong { display:block; font-size:16px; }
-  .drop span { display:block; color:var(--muted); font-size:13px; }
-  .drop .choose { color:var(--ink); text-decoration:underline; }
+  .drop svg { flex:none; color:var(--ink); }
+  .drop-text { flex:1; min-width:0; }
+  .drop strong { display:block; font-size:15px; font-weight:600; }
+  .drop-text > span { display:block; color:var(--muted); font-size:14px; }
+  .drop .choose { flex:none; }
+  #queue { display:flex; flex-direction:column; gap:8px; margin:0; padding:0; list-style:none; }
+  #queue li { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; font-size:14px; }
+  #queue .name { font-weight:500; }
   #queue .state { color:var(--muted); }
-  #queue li[data-state="failed"] .state { color:var(--bad); }
-  h2 { font-size:16px; margin:0; }
-  #status { min-height:22px; margin:0; color:var(--muted); }
-  #status.error { color:var(--bad); }
+  #queue li[data-state="failed"] .state { color:var(--danger); }
+  h2 { font-size:18px; font-weight:600; letter-spacing:-.01em; margin:0; }
+  #status { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-height:22px; margin:0; font-size:14px; color:var(--muted); }
+  #status.error { color:var(--danger); }
+  #status progress { appearance:none; width:120px; height:3px; border:0; border-radius:999px;
+    background:linear-gradient(var(--accent), var(--accent)) no-repeat 0 0 / 40% 100%, var(--line); }
+  #status progress::-webkit-progress-bar, #status progress::-webkit-progress-value { background:transparent; }
   table { width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed; }
   thead th { position:sticky; top:var(--bar-h); z-index:2; }
   thead th:nth-child(1) { width:36px; } thead th:nth-child(2) { width:46px; } thead th:nth-child(3) { width:128px; }
   thead th:nth-child(4) { width:120px; } thead th:nth-child(6) { width:60px; } thead th:nth-child(7) { width:92px; }
   thead th:nth-child(8) { width:88px; } thead th:nth-child(9) { width:120px; }
   th, td { text-align:left; padding:8px 4px; border-bottom:1px solid var(--line); vertical-align:middle; }
-  tr.receipt input:not([type="checkbox"]), tr.receipt select { width:100%; }
-  button.photo { display:block; width:34px; height:44px; padding:0; border:0; border-radius:6px; overflow:hidden; background:var(--subtle); cursor:pointer; }
-  button.photo img, button.photo .doc { width:100%; height:100%; border:0; border-radius:0; }
-  th { background:var(--surface); font-size:13px; font-weight:600; }
+  thead th { height:40px; padding:0 4px; background:var(--surface); font-size:12px; font-weight:500; color:var(--muted); }
+  thead th:nth-child(n+3):nth-child(-n+7) { padding-left:11px; }
+  thead th:nth-child(8) { text-align:right; }
+  tr.receipt:hover > td { background:var(--subtle); }
+  tr.receipt td { font-size:14px; }
+  td.no { font-variant-numeric:tabular-nums; }
+  tr.receipt :where(input:not([type="checkbox"]), select) { width:100%; height:34px; padding:0 6px; border:1px solid transparent;
+    border-radius:8px; background-color:transparent; color:var(--ink); font-size:14px; font-variant-numeric:tabular-nums;
+    transition:border-color .15s, outline-color .15s; }
+  tr.receipt :where(select) { appearance:none; padding-right:22px; background:no-repeat right 4px center / 16px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230E1737' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); }
+  tr.receipt :where(input:not([type="checkbox"]):hover, select:hover) { border-color:var(--line-strong); }
+  tr.receipt :where(input:focus, select:focus) { border-color:var(--ink); }
+  main [aria-invalid="true"] { border-color:var(--danger); }
+  button.photo { display:block; width:34px; height:44px; padding:0; border:0; border-radius:6px; overflow:hidden; background:var(--subtle); }
+  button.photo[aria-expanded="true"] { outline:2px solid var(--ink); outline-offset:2px; }
+  button.photo img, button.photo .doc { display:block; width:100%; height:100%; object-fit:cover; border:0; border-radius:0; font-size:10px; line-height:44px; }
   td.num { text-align:right; font-variant-numeric:tabular-nums; }
-  td.sgd[data-state="error"] { color:var(--bad); }
-  #sheetMeta { color:var(--muted); font-size:13px; }
-  tr.group .hint { color:var(--muted); font-weight:400; }
+  td.sgd { font-weight:600; }
+  td.sgd[data-state="pending"] { font-weight:400; color:var(--muted); text-decoration:underline dotted 1px; text-underline-offset:3px; }
+  td.sgd[data-state="error"] { color:var(--danger); }
+  tr.receipt td:last-child { white-space:nowrap; }
+  #sheetMeta { margin:4px 0 12px; color:var(--muted); font-size:14px; }
+  #sheet { padding:16px 16px 8px; }
+  #acceptAllBtn { margin-left:auto; }
+  tr.group th { padding:16px 4px 8px; background:var(--surface); font-size:14px; font-weight:600; color:var(--ink); }
+  #rows tr.group:not(:first-child) th { padding-top:40px; }
+  tr.group .chip { display:inline-block; margin-left:8px; padding:2px 8px; border-radius:999px; background:var(--subtle);
+    font-size:12px; font-weight:600; line-height:1.5; font-variant-numeric:tabular-nums; }
+  #rows tr.group:first-child .chip { color:var(--warning); }
+  .sep { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  tr.group .hint { margin-left:4px; color:var(--muted); font-size:13px; font-weight:400; }
   .doc { display:block; width:48px; height:48px; line-height:48px; text-align:center; font-size:13px; border:1px solid var(--line); border-radius:4px; }
   tr.detail > td { padding:16px; background:var(--subtle); }
   .detail-grid { display:grid; grid-template-columns:minmax(280px, 42%) minmax(0, 1fr); gap:16px 20px; align-items:start; }
@@ -89,12 +154,19 @@
   .well a { display:inline-block; margin-top:8px; color:var(--ink); }
   .detail-fields { display:flex; flex-direction:column; gap:12px; }
   .detail-fields > button { align-self:flex-end; }
+  .dup { padding:16px; border:1px dashed var(--warning); border-radius:8px; background:var(--surface); font-size:14px; }
+  .dup h3 { margin:0; font-size:14px; font-weight:600; }
+  .dup p { margin:6px 0; }
   .dup img { display:block; max-width:100%; max-height:240px; border-radius:6px; }
+  .dup button { margin-top:6px; }
   .claim-fields { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px 16px; }
-  .empty { color:var(--muted); text-align:center; padding:28px 10px; }
-  p.flags { margin:4px 0 0; font-size:13px; }
-  p.flags[data-kind="look"] { color:var(--muted); }
-  .sheet-head { display:flex; align-items:baseline; gap:16px; }
+  .empty { padding:36px 40px; }
+  .empty p { max-width:62ch; margin:8px 0 0; color:var(--muted); }
+  p.flags { margin:4px 0 0; font-size:12px; font-weight:500; }
+  p.flags:not(:empty)::before { content:""; display:inline-block; width:6px; height:6px; margin:0 6px 1px 0; border-radius:50%; background:currentColor; }
+  p.flags[data-kind="look"] { color:var(--warning); }
+  p.flags[data-kind="block"] { color:var(--danger); }
+  .sheet-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }
   #sheetTotal { margin:0; font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
   #slip { contain:layout; isolation:isolate; display:flex; flex-direction:column; min-width:0; padding:24px; border-radius:16px;
     background:var(--brand); color:var(--on-brand); box-shadow:0 16px 40px -12px rgb(14 23 55 / .45);
@@ -137,7 +209,8 @@
   #payLabel { font-size:13px; }
   #payValue { font-size:15px; font-weight:500; font-variant-numeric:tabular-nums; }
   #totalNote { margin:8px 0 0; }
-  #lines li[data-state="error"] .value, #lines .reason, #rates [data-state="error"] .main, #totalNote.error { color:var(--bad); }
+  #lines li[data-state="error"] .value, #lines li[data-state="error"] .reason, #rates [data-state="error"] .main, #totalNote.error {
+    color:var(--danger-on-brand); }
   @media (width >= 1280px) {
     .bar { flex-wrap:nowrap; }
     .bar > :not(#health) { flex-shrink:0; }
@@ -173,6 +246,8 @@
     header .field { justify-content:space-between; }
     header .field input, header .field select, header #client, header #project { width:100%; max-width:240px; }
     .claim-fields { grid-template-columns:minmax(0, 1fr); }
+    .drop { flex-wrap:wrap; }
+    .drop .choose { margin-left:36px; }
   }
 </style>
 </head>
@@ -222,8 +297,11 @@
   <section id="files">
     <label class="drop" id="drop">
       <input type="file" id="fileInput" accept="image/*,.pdf" multiple>
-      <strong>Add receipts</strong>
-      <span>Drop the month's photos or PDFs here, or choose them all at once. Each one is read in about 8 seconds and joins the table below.</span>
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13V3.5M6.5 7 10 3.5 13.5 7M3.5 12.5v3a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-3"/></svg>
+      <span class="drop-text">
+        <strong>Add receipts</strong>
+        <span>Drop the month's photos or PDFs here, or choose them all at once. Each one is read in about 8 seconds and joins the table below.</span>
+      </span>
       <span class="choose">Choose files</span>
     </label>
     <p id="status" role="status" aria-live="polite"></p>
@@ -237,9 +315,9 @@
     <div class="sheet-head">
       <h2 id="sheetTitle" tabindex="-1">Receipts</h2>
       <p id="sheetTotal"></p>
+      <button type="button" id="acceptAllBtn" hidden></button>
     </div>
     <p id="sheetMeta"></p>
-    <button type="button" id="acceptAllBtn" hidden></button>
     <div class="table-wrap">
     <table aria-labelledby="sheetTitle">
       <thead>
@@ -287,6 +365,8 @@ const rates = new Map();   // "<CODE>:<YYYY-MM>" -> { state: 'pending' | 'ok' | 
 const rateRows = new Map();   // code -> its slip row, rebuilt only when its text changes so focus on Try again survives
 const QUEUE_LABEL = { waiting: 'waiting', reading: 'reading…', read: 'reading…', failed: "couldn't read" };
 const SGD_TEXT = { incomplete: '–', pending: 'rate…', error: 'no rate' };
+const ICON_REMOVE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
+  + 'stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
 const queue = [];      // files waiting, reading, read and waiting for the lists
 let joined = 0;              // receipts that joined since the queue was last empty
 let summaryCount = null;     // while the status shows the read summary: the receipts it counts
@@ -510,7 +590,7 @@ function createRow(r) {
   const close = el('button', { type: 'button', textContent: 'Close' });
   const checkbox = el('input', { type: 'checkbox' });
   const accept = el('button', { type: 'button', className: 'accept' });
-  const remove = el('button', { type: 'button', title: 'Remove', textContent: '×' });
+  const remove = el('button', { type: 'button', className: 'remove', title: 'Remove', innerHTML: ICON_REMOVE });
   country.value = r.country;
   category.value = r.category;
   // A date that is not YYYY-MM-DD, a country or category off the lists: the control shows empty, so the row holds empty.
@@ -785,8 +865,11 @@ function groupRow() {
 const needsGroup = groupRow();
 const okGroup = groupRow();
 
+// "Needs a look · 3": the count goes in a chip; the separator stays in the text, hidden from sight only.
 function setGroup(row, title, hint) {
-  row.querySelector('.title').textContent = title;
+  const at = title.lastIndexOf(' · ');
+  row.querySelector('.title').replaceChildren(title.slice(0, at), el('span', { className: 'sep', textContent: ' · ' }),
+    el('span', { className: 'chip', textContent: title.slice(at + 3) }));
   row.querySelector('.hint').textContent = hint;
 }
 
