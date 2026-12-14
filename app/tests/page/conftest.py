@@ -65,6 +65,7 @@ def browser():
 @pytest.fixture
 def page(browser, app_url):
     context = browser.new_context(base_url=app_url)
+    context.route(lambda url: url.startswith(("https://fonts.googleapis.com/", "https://fonts.gstatic.com/")), lambda route: route.abort())
     yield context.new_page()
     context.close()
 
