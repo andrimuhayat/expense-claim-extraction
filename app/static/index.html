@@ -20,17 +20,53 @@
   #slip ::selection { background:rgb(255 255 255 / .24); color:var(--on-brand); }
   body { margin:0; font:15px/1.5 Geist, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--canvas); }
   input, select, textarea, button { font:inherit; }
-  header { padding:14px 24px; background:var(--brand); color:var(--on-brand); }
-  .bar, header fieldset { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }
-  header fieldset { margin:12px 0 0; }
+  html { scroll-padding-top:calc(var(--bar-h) + 40px); }
+  header { background:var(--brand); color:var(--on-brand); }
+  header[data-sticky="true"] { position:sticky; top:0; z-index:3; }
+  .bar { display:flex; flex-wrap:wrap; align-items:center; gap:14px 28px; min-height:64px; padding:10px 32px; }
+  .claim-details, header fieldset { display:flex; flex-wrap:wrap; align-items:center; gap:10px 20px; }
+  header fieldset { min-width:0; margin:0; padding:10px 32px; border:0; border-top:1px solid rgb(255 255 255 / .12); }
+  header legend { float:left; padding:0; font-size:13px; font-weight:500; }
   .field { display:flex; flex-direction:column; font-size:13px; }
+  header .field { flex-direction:row; align-items:center; gap:8px; color:var(--on-brand-muted); }
+  header input, header select { width:190px; height:36px; padding:0 12px; border:1px solid rgb(255 255 255 / .4); border-radius:8px;
+    background-color:rgb(255 255 255 / .08); color:var(--on-brand); font-size:14px; }
+  header fieldset input, header fieldset select { width:170px; }
+  header ::placeholder { color:var(--on-brand-muted); }
+  header select { appearance:none; padding-right:34px; background:rgb(255 255 255 / .08) no-repeat right 10px center / 16px
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); }
+  header option { color:var(--ink); background:var(--surface); }
   #claimSummary { color:var(--muted); font-size:13px; }
-  #claimPanel { margin:0 0 12px; }
+  #claimPanel { margin:0; }
   h1 { font:500 22px/1.2 "EB Garamond", Georgia, "Times New Roman", serif; margin:0; }
-  .pill { font-size:13px; padding:4px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); }
-  .pill.ok { color:var(--success); border-color:var(--success); }
-  .pill.bad { color:var(--bad); border-color:var(--bad); }
-  main { max-width:1080px; margin:0 auto; padding:24px; }
+  .pill { display:block; min-width:0; height:26px; padding:0 10px; border-radius:999px; background:rgb(255 255 255 / .08);
+    color:var(--on-brand); font-size:12px; font-weight:500; line-height:26px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pill.ok::before, .pill.bad::before { content:""; display:inline-block; width:6px; height:6px; margin:0 6px 1px 0; border-radius:50%; }
+  .pill.ok::before { background:var(--success); }
+  .pill.bad::before { background:var(--danger-on-brand); }
+  #downloadBtn { margin-left:auto; display:inline-flex; align-items:center; justify-content:center; gap:8px; height:40px; padding:0 16px;
+    border:0; border-radius:8px; background:var(--surface); color:var(--ink); font-size:14px; font-weight:500; cursor:pointer;
+    transition:background-color .15s, border-color .15s, color .15s, outline-color .15s; }
+  #downloadBtn:hover:enabled { background:var(--subtle); }
+  #downloadBtn:disabled { background:rgb(255 255 255 / .16); color:var(--on-brand-muted); cursor:default; }
+  #downloadBtn[aria-busy="true"] { cursor:progress; }
+  main { display:grid; grid-template-columns:minmax(0, 1fr) clamp(320px, 26vw, 380px); gap:28px; max-width:1600px; margin:0 auto;
+    padding:28px 32px 56px; }
+  .work { min-width:0; display:flex; flex-direction:column; gap:16px; }
+  #files { display:flex; flex-direction:column; gap:12px; }
+  #slip { align-self:start; }
+  @media (width >= 1280px) {
+    .bar { flex-wrap:nowrap; }
+    .bar > :not(#health) { flex-shrink:0; }
+    #slip { position:sticky; top:calc(var(--bar-h) + 28px); }
+  }
+  @media (width < 1440px) {
+    .bar { column-gap:20px; }
+    .claim-details, header fieldset { column-gap:16px; }
+    .claim-details input, .claim-details select { width:160px; }
+    header fieldset input, header fieldset select { width:130px; }
+    header #client, header #project { width:190px; }
+  }
   .drop { display:block; border:2px dashed var(--line); border-radius:8px; padding:28px; text-align:center; background:var(--surface); cursor:pointer; }
   .drop.over, .drop:focus-within { border-color:var(--ink); }
   .drop input { position:absolute; opacity:0; width:1px; height:1px; }
@@ -40,10 +76,17 @@
   #queue .state { color:var(--muted); }
   #queue li[data-state="failed"] .state { color:var(--bad); }
   h2 { font-size:16px; margin:0; }
-  #status { min-height:22px; margin:12px 0; color:var(--muted); }
+  #status { min-height:22px; margin:0; color:var(--muted); }
   #status.error { color:var(--bad); }
-  table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  table { width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+  thead th { position:sticky; top:var(--bar-h); z-index:2; }
+  thead th:nth-child(1) { width:36px; } thead th:nth-child(2) { width:46px; } thead th:nth-child(3) { width:128px; }
+  thead th:nth-child(4) { width:120px; } thead th:nth-child(6) { width:60px; } thead th:nth-child(7) { width:92px; }
+  thead th:nth-child(8) { width:88px; } thead th:nth-child(9) { width:120px; }
+  th, td { text-align:left; padding:8px 4px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  tr.receipt input:not([type="checkbox"]), tr.receipt select { width:100%; }
+  button.photo { display:block; width:34px; height:44px; padding:0; border:0; border-radius:6px; overflow:hidden; background:var(--subtle); cursor:pointer; }
+  button.photo img, button.photo .doc { width:100%; height:100%; border:0; border-radius:0; }
   th { background:var(--surface); font-size:13px; font-weight:600; }
   td.num { text-align:right; font-variant-numeric:tabular-nums; }
   td.sgd[data-state="error"] { color:var(--bad); }
@@ -57,7 +100,6 @@
   p.flags[data-kind="look"] { color:var(--muted); }
   .sheet-head { display:flex; align-items:baseline; gap:16px; }
   #sheetTotal { margin:0; }
-  #slip { margin-top:24px; }
   #slipWho, #lines .when, #lines .orig, #rates .small, #slip .note { color:var(--muted); font-size:13px; }
   #lines { padding:0; list-style:none; }
   #lines li { display:grid; grid-template-columns:2em 48px 1fr auto; gap:12px; align-items:center; padding:8px 0; }
@@ -71,19 +113,21 @@
 <header>
   <div class="bar">
     <h1>Expense Claim</h1>
-    <label class="field">Employee <input id="employee_name" placeholder="Your full name" autocomplete="name"></label>
-    <label class="field">Office
-      <select id="office"><option>SG</option><option>MY</option><option selected>ID</option></select>
-    </label>
-    <label class="field">Reimburse in
-      <select id="payout_currency">
-        <option>SGD</option><option selected>IDR</option><option>MYR</option><option>USD</option><option>EUR</option>
-        <option>GBP</option><option>AUD</option><option>JPY</option><option>CNY</option><option>HKD</option>
-        <option>KRW</option><option>PHP</option><option>THB</option><option>VND</option><option>AED</option>
-      </select>
-    </label>
+    <div class="claim-details">
+      <label class="field">Employee <input id="employee_name" placeholder="Your full name" autocomplete="name"></label>
+      <label class="field">Office
+        <select id="office"><option>SG</option><option>MY</option><option selected>ID</option></select>
+      </label>
+      <label class="field">Reimburse in
+        <select id="payout_currency">
+          <option>SGD</option><option selected>IDR</option><option>MYR</option><option>USD</option><option>EUR</option>
+          <option>GBP</option><option>AUD</option><option>JPY</option><option>CNY</option><option>HKD</option>
+          <option>KRW</option><option>PHP</option><option>THB</option><option>VND</option><option>AED</option>
+        </select>
+      </label>
+    </div>
     <span class="pill" id="health">Checking Gemini…</span>
-    <button type="button" id="downloadBtn" disabled><span id="downloadLabel">Download claim</span></button>
+    <button type="button" id="downloadBtn" disabled><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span id="downloadLabel">Download claim</span></button>
   </div>
   <fieldset>
     <legend>Same on every receipt</legend>
@@ -99,6 +143,7 @@
   </fieldset>
 </header>
 <main>
+  <div class="work">
   <details id="claimPanel">
     <summary>Sign-off <span id="claimSummary"></span></summary>
     <label class="field">Validated by <input id="validated_by"></label>
@@ -112,9 +157,9 @@
       <span>Drop the month's photos or PDFs here, or choose them all at once. Each one is read in about 8 seconds and joins the table below.</span>
       <span class="choose">Choose files</span>
     </label>
+    <p id="status" role="status" aria-live="polite"></p>
     <ol id="queue" hidden></ol>
   </section>
-  <p id="status" role="status" aria-live="polite"></p>
   <div id="empty" class="empty">
     <h2>Nothing on the claim yet</h2>
     <p>Add every receipt for the claim at once. Each one lands in a table with its date, country, category and amount. Rows that need you sit at the top; the rest take one click to accept.</p>
@@ -133,6 +178,7 @@
       <tbody id="rows"></tbody>
     </table>
   </section>
+  </div>
   <aside id="slip" aria-labelledby="slipMonth">
     <h2 id="slipMonth">CLAIM</h2>
     <p id="slipWho"></p>
@@ -1067,14 +1113,30 @@ $('acceptAllBtn').addEventListener('click', () => {
 fetch('/api/health').then((r) => r.json()).then((h) => {
   const pill = document.getElementById('health');
   pill.textContent = h.gemini_key_set ? 'Gemini ready: ' + h.model : 'Gemini key missing: see README';
+  pill.title = pill.textContent;   // the pill may be cut short with an ellipsis
   pill.className = 'pill ' + (h.gemini_key_set ? 'ok' : 'bad');
 }).catch(() => {
   const pill = document.getElementById('health');
   pill.textContent = 'App not reachable';
+  pill.title = pill.textContent;
   pill.className = 'pill bad';
 });
 
 render();
+
+// The band sticks from 1280px while it is 132px tall or less; --bar-h is its height then, else 0px.
+const WIDE_PAGE = matchMedia('(min-width: 1280px)');
+function updateBarHeight() {
+  const header = document.querySelector('header');
+  const sticky = WIDE_PAGE.matches && header.offsetHeight <= 132;
+  const value = sticky ? `${header.offsetHeight}px` : '0px';
+  document.documentElement.style.setProperty('--bar-h', value);
+  header.dataset.sticky = String(sticky);
+  return value;
+}
+updateBarHeight();
+new ResizeObserver(() => updateBarHeight()).observe(document.querySelector('header'), { box: 'border-box' });
+WIDE_PAGE.addEventListener('change', () => updateBarHeight());
 </script>
 </body>
 </html>
