@@ -1,8 +1,12 @@
 """RCP-6, layout: the navy band, the two-column page, the sticky band and column header, and the responsive rules."""
+import re
+from pathlib import Path
+
 import pytest
 from playwright.sync_api import expect
 
 WIDE = {"width": 1440, "height": 900}
+PNGS = sorted((Path(__file__).resolve().parents[3] / "samples").glob("receipt-0*.png"))
 SETTLED = """() => {
     const h = document.querySelector('header').offsetHeight;
     const want = matchMedia('(min-width: 1280px)').matches && h <= 132 ? h + 'px' : '0px';
@@ -24,6 +28,20 @@ def add_dated(page, model, add_samples, *days):
     for day in days:
         model.reply["date"] = day
         add_samples(1)
+
+
+def add_receipts(page, model, n):
+    """n receipts, each with its own October date and its own bytes, so no flag regroups them."""
+    rows = page.locator("tr.receipt")
+    for i in range(n):
+        model.reply["date"] = f"2026-10-{i + 1:02d}"
+        page.set_input_files("#fileInput", {"name": f"look-{i + 1:02d}.png", "mimeType": "image/png",
+                                            "buffer": PNGS[i % len(PNGS)].read_bytes() + bytes([i])})
+        expect(rows).to_have_count(i + 1)
+
+
+def no_sideways_scroll(page):
+    return page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
 
 
 def test_the_band_is_sticky_from_1280px_while_132px_or_shorter(claim_page):
@@ -96,6 +114,73 @@ def test_at_1280_the_table_fits_its_column_so_the_slip_covers_no_cell(claim_page
     add_samples(1)
     table, work, slip = rect(claim_page, "#sheet table"), rect(claim_page, ".work"), rect(claim_page, "#slip")
     assert table["right"] <= work["right"] < slip["left"]
+
+
+def test_at_1024_the_slip_sits_below_the_table_at_most_560px_wide(claim_page, model, add_samples):
+    claim_page.set_viewport_size(WIDE)
+    add_dated(claim_page, model, add_samples, "2026-10-01", "2026-10-02")
+    expect(claim_page.locator("#sheetTotal")).to_be_hidden()
+    claim_page.set_viewport_size({"width": 1024, "height": 800})
+    slip = claim_page.locator("#slip")
+    expect(slip).to_have_css("position", "static")
+    assert rect(claim_page, "#slip")["top"] >= rect(claim_page, "#sheet")["bottom"]
+    assert rect(claim_page, "#slip")["width"] <= 560
+    expect(claim_page.locator("#slipScroll")).to_have_css("max-height", "368px")
+    total = claim_page.locator("#sheetTotal")
+    expect(total).to_be_visible()
+    expect(total).to_have_text(re.compile(r"^TOTAL SGD \d"))
+    expect(total).to_have_css("font-size", "20px")
+    expect(total).to_have_css("font-weight", "600")
+
+
+def test_at_1024_the_header_scrolls_away_and_the_column_header_sticks_to_the_window(claim_page, model):
+    claim_page.set_viewport_size({"width": 1024, "height": 800})
+    add_receipts(claim_page, model, 12)
+    assert bar_h(claim_page) == 0
+    assert rect(claim_page, "#sheet thead th")["top"] + claim_page.evaluate("scrollY") < 600, "table starts below 600px"
+    claim_page.evaluate("window.scrollTo(0, 600)")
+    assert claim_page.evaluate("scrollY") == 600
+    assert rect(claim_page, "header")["bottom"] <= 0
+    assert abs(rect(claim_page, "#sheet thead th")["top"]) <= 1
+
+
+def test_at_900_the_table_scrolls_sideways_inside_its_panel_only(claim_page, model, add_samples):
+    claim_page.set_viewport_size({"width": 900, "height": 800})
+    add_dated(claim_page, model, add_samples, "2026-10-01", "2026-10-02")
+    assert claim_page.locator(".table-wrap").evaluate("e => e.scrollWidth > e.clientWidth")
+    assert rect(claim_page, "#sheet table")["width"] >= 860
+    assert no_sideways_scroll(claim_page)
+
+
+def test_at_480_download_spans_the_header_and_the_page_never_scrolls_sideways(claim_page, add_samples):
+    claim_page.set_viewport_size({"width": 480, "height": 800})
+    add_samples(1)
+    bar = claim_page.locator(".bar")
+    content = bar.evaluate("e => e.clientWidth - parseFloat(getComputedStyle(e).paddingLeft) - parseFloat(getComputedStyle(e).paddingRight)")
+    assert abs(rect(claim_page, "#downloadBtn")["width"] - content) <= 1
+    expect(bar).to_have_css("padding-left", "16px")
+    expect(claim_page.locator("main")).to_have_css("padding-left", "16px")
+    assert rect(claim_page, "#employee_name")["width"] <= 240
+    expect(claim_page.locator("#total")).to_have_css("font-size", "40px")
+    assert no_sideways_scroll(claim_page)
+
+
+def test_a_detail_row_puts_the_photo_well_beside_the_fields_and_stacks_it_below_860px(claim_page, add_samples):
+    claim_page.set_viewport_size(WIDE)
+    add_samples(1)
+    claim_page.locator("button.photo").click()
+    detail = claim_page.locator("tr.detail")
+    expect(detail.locator("td")).to_have_css("background-color", "rgb(238, 240, 245)")
+    well = detail.locator(".well")
+    for prop, value in [("background-color", "rgb(244, 245, 248)"), ("max-height", "560px"), ("overflow-y", "auto"),
+                        ("border-top-left-radius", "6px")]:
+        expect(well).to_have_css(prop, value)
+    description = detail.get_by_label("Claim description", exact=True)
+    assert well.bounding_box()["width"] >= 280
+    assert well.bounding_box()["x"] + well.bounding_box()["width"] <= description.bounding_box()["x"]
+    claim_page.set_viewport_size({"width": 800, "height": 800})
+    expect(detail.locator(".detail-grid")).to_have_css("max-width", "420px")
+    assert well.bounding_box()["y"] + well.bounding_box()["height"] <= description.bounding_box()["y"]
 
 
 def test_focus_scrolls_clear_of_the_band_and_the_column_header(claim_page):

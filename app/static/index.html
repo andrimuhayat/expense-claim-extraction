@@ -80,15 +80,23 @@
   td.sgd[data-state="error"] { color:var(--bad); }
   #sheetMeta { color:var(--muted); font-size:13px; }
   tr.group .hint { color:var(--muted); font-weight:400; }
-  td img { width:48px; height:48px; object-fit:cover; border:1px solid var(--line); border-radius:4px; display:block; }
   .doc { display:block; width:48px; height:48px; line-height:48px; text-align:center; font-size:13px; border:1px solid var(--line); border-radius:4px; }
-  tr.detail img { width:auto; height:auto; max-width:100%; }
+  tr.detail > td { padding:16px; background:var(--subtle); }
+  .detail-grid { display:grid; grid-template-columns:minmax(280px, 42%) minmax(0, 1fr); gap:16px 20px; align-items:start; }
+  .well { grid-row:span 2; max-height:560px; overflow-y:auto; padding:8px; border-radius:6px; background:var(--canvas); }
+  .well img { display:block; width:100%; height:auto; border-radius:4px; }
+  .well object { display:block; width:100%; height:520px; }
+  .well a { display:inline-block; margin-top:8px; color:var(--ink); }
+  .detail-fields { display:flex; flex-direction:column; gap:12px; }
+  .detail-fields > button { align-self:flex-end; }
+  .dup img { display:block; max-width:100%; max-height:240px; border-radius:6px; }
+  .claim-fields { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px 16px; }
   .empty { color:var(--muted); text-align:center; padding:28px 10px; }
   p.flags { margin:4px 0 0; font-size:13px; }
   p.flags[data-kind="look"] { color:var(--muted); }
   .sheet-head { display:flex; align-items:baseline; gap:16px; }
-  #sheetTotal { margin:0; }
-  #slip { position:relative; isolation:isolate; display:flex; flex-direction:column; min-width:0; padding:24px; border-radius:16px;
+  #sheetTotal { margin:0; font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+  #slip { contain:layout; isolation:isolate; display:flex; flex-direction:column; min-width:0; padding:24px; border-radius:16px;
     background:var(--brand); color:var(--on-brand); box-shadow:0 16px 40px -12px rgb(14 23 55 / .45);
     scrollbar-color:rgb(255 255 255 / .3) transparent; }
   #slip::before { content:""; position:absolute; top:0; right:0; z-index:-1; width:180px; height:180px; border-top-right-radius:16px;
@@ -134,6 +142,7 @@
     .bar { flex-wrap:nowrap; }
     .bar > :not(#health) { flex-shrink:0; }
     #slip { position:sticky; top:calc(var(--bar-h) + 28px); max-height:calc(100vh - var(--bar-h) - 56px); }
+    #sheetTotal { display:none; }
   }
   @media (width < 1440px) {
     .bar { column-gap:20px; }
@@ -141,6 +150,29 @@
     .claim-details input, .claim-details select { width:160px; }
     header fieldset input, header fieldset select { width:130px; }
     header #client, header #project { width:190px; }
+  }
+  @media (width < 1280px) {
+    main { grid-template-columns:minmax(0, 1fr); }
+    #slip { max-width:560px; }
+    #slipScroll { max-height:min(46vh, 520px); }
+  }
+  @media (width < 1000px) {
+    .table-wrap { overflow-x:auto; }
+    .table-wrap table { min-width:860px; }
+  }
+  @media (width <= 860px) {
+    .detail-grid { grid-template-columns:minmax(0, 1fr); max-width:420px; }
+    .well { grid-row:auto; }
+    .claim-fields { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  }
+  @media (width <= 560px) {
+    main { padding:16px 16px 40px; }
+    .bar, header fieldset { padding-left:16px; padding-right:16px; }
+    #downloadBtn { flex:1 0 100%; margin-left:0; }
+    .claim-details, header .field { width:100%; }
+    header .field { justify-content:space-between; }
+    header .field input, header .field select, header #client, header #project { width:100%; max-width:240px; }
+    .claim-fields { grid-template-columns:minmax(0, 1fr); }
   }
 </style>
 </head>
@@ -181,9 +213,11 @@
   <div class="work">
   <details id="claimPanel">
     <summary>Sign-off <span id="claimSummary"></span></summary>
-    <label class="field">Validated by <input id="validated_by"></label>
-    <label class="field">Business Director or Leader <input id="business_director"></label>
-    <label class="field">Director <input id="director"></label>
+    <div class="claim-fields">
+      <label class="field">Validated by <input id="validated_by"></label>
+      <label class="field">Business Director or Leader <input id="business_director"></label>
+      <label class="field">Director <input id="director"></label>
+    </div>
   </details>
   <section id="files">
     <label class="drop" id="drop">
@@ -206,12 +240,14 @@
     </div>
     <p id="sheetMeta"></p>
     <button type="button" id="acceptAllBtn" hidden></button>
+    <div class="table-wrap">
     <table aria-labelledby="sheetTitle">
       <thead>
         <tr><th>No.</th><th>Photo</th><th>Date</th><th>Country</th><th>Category</th><th>Currency</th><th>Amount</th><th>In SGD</th><th>Checked</th></tr>
       </thead>
       <tbody id="rows"></tbody>
     </table>
+    </div>
   </section>
   </div>
   <aside id="slip" aria-labelledby="slipMonth">
@@ -494,14 +530,15 @@ function createRow(r) {
     el('span', { className: 'item' }, el('span', { className: 'desc' }), el('span', { className: 'when' })),
     el('span', { className: 'amt' }, el('span', { className: 'value' }), el('span', { className: 'orig' }),
       el('span', { className: 'reason', textContent: 'No Bank Indonesia rate. Remove it or convert by hand.' })));
-  r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 },
+  r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 }, el('div', { className: 'detail-grid' },
+    el('div', { className: 'well' }, preview,
+      el('a', { href: r.picture, target: '_blank', rel: 'noopener', textContent: 'Open full size' })),
     r.dupBox,
-    preview,
-    el('a', { href: r.picture, target: '_blank', rel: 'noopener', textContent: 'Open full size' }),
-    el('label', { className: 'field' }, 'Claim description', description),
-    el('label', { className: 'field' }, 'Remarks', remarks),
-    el('p', { textContent: 'File: ' + r.fileName }),
-    close));
+    el('div', { className: 'detail-fields' },
+      el('label', { className: 'field' }, 'Claim description', description),
+      el('label', { className: 'field' }, 'Remarks', remarks),
+      el('p', { textContent: 'File: ' + r.fileName }),
+      close))));
 
   const edit = (key, value) => {
     r[key] = value;
