@@ -103,7 +103,7 @@ def test_the_slip_shows_its_loading_texts_while_a_rate_is_read(claim_page, add_s
 
 
 INR_DETAIL = "Bank Indonesia Kurs Transaksi does not quote 'INR'; enter its rate manually."
-BAD = "rgb(179, 38, 30)"   # --bad
+BAD = "rgb(252, 165, 165)"   # --danger-on-brand
 
 
 def test_an_inr_receipt_prints_no_rate_and_is_left_out_of_the_total(claim_page, model, add_samples):
