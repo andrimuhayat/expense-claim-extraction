@@ -119,7 +119,6 @@ def test_at_1280_the_table_fits_its_column_so_the_slip_covers_no_cell(claim_page
 def test_at_1024_the_slip_sits_below_the_table_at_most_560px_wide(claim_page, model, add_samples):
     claim_page.set_viewport_size(WIDE)
     add_dated(claim_page, model, add_samples, "2026-10-01", "2026-10-02")
-    expect(claim_page.locator("#sheetTotal")).to_be_hidden()
     claim_page.set_viewport_size({"width": 1024, "height": 800})
     slip = claim_page.locator("#slip")
     expect(slip).to_have_css("position", "static")
@@ -131,6 +130,14 @@ def test_at_1024_the_slip_sits_below_the_table_at_most_560px_wide(claim_page, mo
     expect(total).to_have_text(re.compile(r"^TOTAL SGD \d"))
     expect(total).to_have_css("font-size", "20px")
     expect(total).to_have_css("font-weight", "600")
+
+
+def test_the_table_header_repeats_the_total_beside_the_slip_too(claim_page, model, add_samples):
+    """RCP-4 part B: the table repeats the total, so the compact figure stays in the table header at every width."""
+    add_dated(claim_page, model, add_samples, "2026-10-01", "2026-10-02")
+    for size in ({"width": 1280, "height": 720}, WIDE):
+        claim_page.set_viewport_size(size)
+        expect(claim_page.locator("#sheet")).to_contain_text(re.compile(r"TOTAL SGD\s*\d"), use_inner_text=True)
 
 
 def test_at_1024_the_header_scrolls_away_and_the_column_header_sticks_to_the_window(claim_page, model):
@@ -181,6 +188,29 @@ def test_a_detail_row_puts_the_photo_well_beside_the_fields_and_stacks_it_below_
     claim_page.set_viewport_size({"width": 800, "height": 800})
     expect(detail.locator(".detail-grid")).to_have_css("max-width", "420px")
     assert well.bounding_box()["y"] + well.bounding_box()["height"] <= description.bounding_box()["y"]
+
+
+def test_every_column_header_fits_its_column(claim_page, add_samples):
+    claim_page.set_viewport_size(WIDE)
+    add_samples(1)
+    overflow = claim_page.eval_on_selector_all(
+        "#sheet thead th", "ths => ths.filter((th) => th.scrollWidth > th.clientWidth).map((th) => th.textContent)")
+    assert overflow == []
+
+
+def test_at_390_the_sign_off_label_stays_on_one_line(claim_page):
+    claim_page.set_viewport_size({"width": 390, "height": 844})
+    lines = claim_page.eval_on_selector("#claimPanel summary", """s => {
+        const range = document.createRange();
+        range.selectNodeContents(s.firstChild);
+        return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    }""")
+    assert lines == 1
+
+
+def test_at_480_the_drop_zone_puts_its_button_under_the_text(claim_page):
+    claim_page.set_viewport_size({"width": 480, "height": 800})
+    assert rect(claim_page, "#drop .choose")["top"] >= rect(claim_page, "#drop .drop-text")["bottom"]
 
 
 def test_focus_scrolls_clear_of_the_band_and_the_column_header(claim_page):

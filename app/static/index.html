@@ -42,12 +42,12 @@
   header #project_code { font-variant-numeric:tabular-nums; }
   header [aria-invalid="true"] { border-color:var(--danger-on-brand); }
   #claimPanel, #empty, #sheet { background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 1px 2px rgb(14 23 55 / .05); }
-  #claimPanel > summary { display:flex; align-items:center; gap:12px; padding:14px 20px; list-style:none; cursor:pointer; font-size:15px; font-weight:600; }
+  #claimPanel > summary { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; padding:14px 20px; list-style:none; cursor:pointer; font-size:15px; font-weight:600; }
   #claimPanel > summary::-webkit-details-marker { display:none; }
   #claimPanel > summary::after { content:""; flex:none; width:16px; height:16px; margin-left:auto; transition:transform .15s;
     background:no-repeat center / 16px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230E1737' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); }
   #claimPanel[open] > summary::after { transform:rotate(180deg); }
-  #claimSummary { color:var(--muted); font-size:13px; font-weight:400; }
+  #claimSummary { flex:1 1 0; min-width:0; color:var(--muted); font-size:13px; font-weight:400; }
   .claim-fields { padding:4px 20px 20px; }
   main .field { gap:6px; font-size:12px; font-weight:500; color:var(--muted); }
   main .field :where(input, textarea) { height:40px; padding:0 12px; border:1px solid var(--line-strong); border-radius:8px;
@@ -115,8 +115,9 @@
   thead th:nth-child(8) { width:88px; } thead th:nth-child(9) { width:120px; }
   th, td { text-align:left; padding:8px 4px; border-bottom:1px solid var(--line); vertical-align:middle; }
   thead th { height:40px; padding:0 4px; background:var(--surface); font-size:12px; font-weight:500; color:var(--muted); }
-  thead th:nth-child(n+3):nth-child(-n+7) { padding-left:11px; }
+  thead th:is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)) { padding-left:11px; }   /* in line with the cells' text */
   thead th:nth-child(8) { text-align:right; }
+  thead th:nth-child(6) { padding-left:7px; }   /* so "Currency" fits its 60px column */
   tr.receipt:hover > td { background:var(--subtle); }
   tr.receipt td { font-size:14px; }
   td.no { font-variant-numeric:tabular-nums; }
@@ -224,7 +225,6 @@
     .bar { flex-wrap:nowrap; }
     .bar > :not(#health) { flex-shrink:0; }
     #slip { position:sticky; top:calc(var(--bar-h) + 28px); max-height:calc(100vh - var(--bar-h) - 56px); }
-    #sheetTotal { display:none; }
   }
   @media (width < 1440px) {
     .bar { column-gap:20px; }
@@ -256,6 +256,7 @@
     header .field input, header .field select, header #client, header #project { width:100%; max-width:240px; }
     .claim-fields { grid-template-columns:minmax(0, 1fr); }
     .drop { flex-wrap:wrap; }
+    .drop-text { flex-basis:calc(100% - 36px); }
     .drop .choose { margin-left:36px; }
   }
 </style>
