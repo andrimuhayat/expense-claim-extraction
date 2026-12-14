@@ -211,6 +211,15 @@
   #totalNote { margin:8px 0 0; }
   #lines li[data-state="error"] .value, #lines li[data-state="error"] .reason, #rates [data-state="error"] .main, #totalNote.error {
     color:var(--danger-on-brand); }
+  @keyframes line-feed { from { clip-path:inset(0 0 100% 0); transform:translateY(-10px); } to { clip-path:inset(0); transform:none; } }
+  @keyframes row-join { from { opacity:.35; } to { opacity:1; } }
+  @keyframes progress-sweep { from { background-position:-67% 0; } to { background-position:167% 0; } }
+  #lines li.joined { animation:line-feed .46s var(--ease) both; }
+  tr.receipt.joined { animation:row-join .6s var(--ease) both; }
+  #status progress { animation:progress-sweep 1.1s linear infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    #lines li.joined, tr.receipt.joined, #status progress { animation:none; }
+  }
   @media (width >= 1280px) {
     .bar { flex-wrap:nowrap; }
     .bar > :not(#health) { flex-shrink:0; }
@@ -610,6 +619,11 @@ function createRow(r) {
     el('span', { className: 'item' }, el('span', { className: 'desc' }), el('span', { className: 'when' })),
     el('span', { className: 'amt' }, el('span', { className: 'value' }), el('span', { className: 'orig' }),
       el('span', { className: 'reason', textContent: 'No Bank Indonesia rate. Remove it or convert by hand.' })));
+  // A new row and slip line animate once; moving a node later would restart the animation, so the class goes when it ends.
+  for (const node of [r.tr, r.line]) {
+    node.classList.add('joined');
+    node.addEventListener('animationend', () => node.classList.remove('joined'), { once: true });
+  }
   r.detail = el('tr', { className: 'detail', hidden: true }, el('td', { colSpan: 9 }, el('div', { className: 'detail-grid' },
     el('div', { className: 'well' }, preview,
       el('a', { href: r.picture, target: '_blank', rel: 'noopener', textContent: 'Open full size' })),
@@ -1054,7 +1068,9 @@ function renderSlip(month) {
     else counts[state] += 1;
     if (!isDone(r)) counts.open += 1;
   });
+  const fresh = receipts.map((r) => r.line).filter((li) => !li.isConnected);
   place($('lines'), receipts.map((r) => r.line));
+  fresh.forEach(revealLine);
   $('linesEmpty').hidden = receipts.length > 0;
   const codes = rateCodes(receipts.map((r) => r.currency), payout, month);
   place($('rates'), codes.map((code) => rateRow(code, month)));
@@ -1071,6 +1087,17 @@ function renderSlip(month) {
   const note = totalNoteText(counts);
   $('totalNote').textContent = note.text;
   $('totalNote').className = note.error ? 'error' : '';
+}
+
+// Scrolls the slip's own section, never the window, just enough to show a new line whole once it has fed in.
+function revealLine(li) {
+  const show = () => {
+    const box = $('slipScroll'), view = box.getBoundingClientRect(), line = li.getBoundingClientRect();
+    if (line.bottom > view.bottom) box.scrollTop += line.bottom - view.bottom;
+    else if (line.top < view.top) box.scrollTop -= view.top - line.top;
+  };
+  if (getComputedStyle(li).animationName === 'none') show();
+  else li.addEventListener('animationend', show, { once: true });
 }
 
 // The queue's events are the only writers of the reading and summary status.
